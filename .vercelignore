@@ -1,0 +1,8 @@
+app/
+cmd/
+migrations/
+docs/
+.env*
+!.env.example
+*.keystore
+*.jks

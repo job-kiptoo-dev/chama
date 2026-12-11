@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Chama records your till payments automatically. No more scrolling through SMS.">
+<title>Chama - treasurer app for Android</title>
+<style>
+  :root {
+    --green: #1b7f3b;
+    --green-dark: #135c2a;
+    --green-soft: #e8f5ec;
+    --ink: #1c2421;
+    --muted: #5b6863;
+    --line: #dfe6e2;
+    --bg: #f7faf8;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    color: var(--ink);
+    background: var(--bg);
+    line-height: 1.55;
+  }
+  main { max-width: 34rem; margin: 0 auto; padding: 2.5rem 1.25rem 3rem; }
+  header { text-align: center; margin-bottom: 2rem; }
+  .logo {
+    width: 4rem; height: 4rem; margin: 0 auto 1rem;
+    border-radius: 1rem; background: var(--green); color: #fff;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 2rem; font-weight: 700; letter-spacing: -0.02em;
+  }
+  h1 { font-size: 2.25rem; margin: 0 0 .5rem; letter-spacing: -0.02em; }
+  .tagline { font-size: 1.125rem; color: var(--muted); margin: 0; }
+  .download {
+    display: block; text-align: center; text-decoration: none;
+    margin: 2rem 0 .75rem; padding: 1.1rem 1.25rem;
+    border-radius: .875rem; background: var(--green); color: #fff;
+    font-size: 1.25rem; font-weight: 600;
+    box-shadow: 0 2px 6px rgba(27, 127, 59, .25);
+  }
+  .download:hover, .download:focus-visible { background: var(--green-dark); }
+  .download:focus-visible { outline: 3px solid #9fd3ae; outline-offset: 3px; }
+  .meta { text-align: center; font-size: .875rem; color: var(--muted); margin: 0; }
+  section {
+    background: #fff; border: 1px solid var(--line); border-radius: .875rem;
+    padding: 1.25rem 1.25rem .5rem; margin-top: 1.5rem;
+  }
+  h2 { font-size: 1.125rem; margin: 0 0 .75rem; }
+  ol { padding-left: 1.25rem; margin: 0 0 .75rem; }
+  li { margin-bottom: .5rem; }
+  p { margin: 0 0 .75rem; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: .8125rem; word-break: break-all;
+  }
+  .hash {
+    display: block; background: var(--green-soft); border-radius: .5rem;
+    padding: .625rem .75rem; margin-bottom: .75rem;
+  }
+  .note { border-left: 4px solid var(--green); }
+  footer { text-align: center; font-size: .8125rem; color: var(--muted); margin-top: 2.5rem; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="logo" aria-hidden="true">C</div>
+    <h1>Chama</h1>
+    <p class="tagline">Records your till payments automatically, so you never have to scroll through SMS again.</p>
+  </header>
+
+  <a class="download" href="/chama.apk" download>Download for Android</a>
+  <p class="meta">Android app &middot; installed from this page, not the Play Store</p>
+
+  <section class="note" aria-labelledby="token-heading">
+    <h2 id="token-heading">You need a treasurer access token</h2>
+    <p>The app only shows payments to people who have the chama's treasurer access token. Ask whoever set up Chama for your group to give it to you privately. Never share it in a group chat.</p>
+  </section>
+
+  <section aria-labelledby="install-heading">
+    <h2 id="install-heading">How to install</h2>
+    <ol>
+      <li>Tap <strong>Download for Android</strong> above and wait for the download to finish.</li>
+      <li>Open the downloaded <code>chama.apk</code> file from your notifications or the Files app.</li>
+      <li>If Android warns about installing unknown apps, tap <strong>Settings</strong>, turn on <strong>Allow from this source</strong>, then go back.</li>
+      <li>Tap <strong>Install</strong>, then <strong>Open</strong>.</li>
+      <li>In the app, go to <strong>Settings</strong>, enter the server address and your treasurer access token, and tap <strong>Test connection</strong>.</li>
+    </ol>
+    <p>You can turn <strong>Allow from this source</strong> off again once the app is installed.</p>
+  </section>
+
+  <section aria-labelledby="verify-heading">
+    <h2 id="verify-heading">Verify the download</h2>
+    <p>The SHA-256 checksum of the current <code>chama.apk</code> is:</p>
+    <code class="hash">APK_SHA256_PLACEHOLDER</code>
+    <p>If the checksum of your file is different, do not install it.</p>
+  </section>
+
+  <footer>Chama is an independent tool for chama treasurers.</footer>
+</main>
+</body>
+</html>

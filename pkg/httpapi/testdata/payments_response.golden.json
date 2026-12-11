@@ -1,0 +1,53 @@
+{
+  "from": "2026-12-01",
+  "to": "2026-12-31",
+  "total_cents": 300050,
+  "count": 4,
+  "by_payer": [
+    {
+      "name": "Jane",
+      "total_cents": 150000,
+      "count": 2
+    },
+    {
+      "name": "John Doe",
+      "total_cents": 125050,
+      "count": 1
+    },
+    {
+      "name": "Unknown",
+      "total_cents": 25000,
+      "count": 1
+    }
+  ],
+  "payments": [
+    {
+      "trans_id": "RKTQDM7W6V",
+      "name": "Unknown",
+      "amount_cents": 25000,
+      "trans_time": "2026-12-31T23:59:00+03:00",
+      "short_code": "600000"
+    },
+    {
+      "trans_id": "RKTQDM7W6U",
+      "name": "Jane",
+      "amount_cents": 50000,
+      "trans_time": "2026-12-03T18:30:00+03:00",
+      "short_code": "600000"
+    },
+    {
+      "trans_id": "RKTQDM7W6T",
+      "name": "Jane",
+      "amount_cents": 100000,
+      "trans_time": "2026-12-02T10:15:00+03:00",
+      "short_code": "600000"
+    },
+    {
+      "trans_id": "RKTQDM7W6S",
+      "name": "John Doe",
+      "amount_cents": 125050,
+      "trans_time": "2026-12-01T09:00:00+03:00",
+      "short_code": "600000"
+    }
+  ]
+}

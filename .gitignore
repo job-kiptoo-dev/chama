@@ -1,0 +1,7 @@
+# Secrets: never commit env files other than the template.
+.env*
+!.env.example
+
+# Release artifacts
+public/*.apk
+*.keystore

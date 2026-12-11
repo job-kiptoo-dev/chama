@@ -1,0 +1,17 @@
+{
+  "TransactionType": "Buy Goods",
+  "TransID": "RKTQDM7W6W",
+  "TransTime": "20261203120000",
+  "TransAmount": "10.00",
+  "BusinessShortCode": "600000",
+  "BillRefNumber": "",
+  "InvoiceNumber": "",
+  "OrgAccountBalance": "",
+  "ThirdPartyTransID": "",
+  "MSISDN": "2547 ***** 128",
+  "FirstName": "MARY",
+  "MiddleName": "",
+  "LastName": "WANJIRU",
+  "SomeNewField": "ignored",
+  "Nested": {"a": 1}
+}

@@ -1,0 +1,15 @@
+{
+  "TransactionType": "Buy Goods",
+  "TransID": "RKTQDM7W6S",
+  "TransTime": "20261201090000",
+  "TransAmount": "1,250.50",
+  "BusinessShortCode": "600000",
+  "BillRefNumber": "",
+  "InvoiceNumber": "",
+  "OrgAccountBalance": "49197.00",
+  "ThirdPartyTransID": "",
+  "MSISDN": "2547 ***** 126",
+  "FirstName": "JOHN",
+  "MiddleName": "kamau",
+  "LastName": "DOE"
+}
