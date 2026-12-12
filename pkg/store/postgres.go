@@ -11,7 +11,8 @@ import (
 	"chama/pkg/payments"
 )
 
-// maxConns keeps serverless instances light on the Supabase pooler.
+// maxConns keeps the long-running server (one process per Vercel instance)
+// light on the Supabase pooler.
 const maxConns = 2
 
 const insertSQL = `

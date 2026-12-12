@@ -13,27 +13,30 @@ totals. A static landing page lets people download the APK.
 ## Architecture
 ```
 Customer pays Till -> Daraja --POST--> https://<domain>/hooks/c2b/<TOKEN>/confirmation
-                                        (vercel.json rewrite -> /api/c2b_confirm?token=<TOKEN>)
+                                        (root main.go Go server on Vercel; pkg/server mux)
                                               | validate token, payload, shortcode
                                               v
                                        Supabase Postgres (payments, PK trans_id, RLS on, no policies)
                                               ^
 Fyne app --GET /api/payments?from&to  (Bearer APP_API_TOKEN)  (Go read API; aggregation in Go)
-Landing page public/index.html -> /chama.apk
+Landing page public/index.html (embedded) -> /chama.apk (committed, embedded via //go:embed public)
 Local CLI cmd/darajactl: OAuth -> RegisterURL (v2, v1 fallback flag), sandbox Simulate
 ```
 
 ## Constraints
 - Go. Server module `chama` at the repo root; its only dependency is
   `github.com/jackc/pgx/v5`. Keep the `go` directive at the lowest version
-  the code needs, not 1.27, because Vercel may not support 1.27.
+  the code needs, not 1.27, because Vercel may not support 1.27. The
+  current `go 1.25.0` directive is accepted by Vercel.
 - The app is a SEPARATE module `chama/app` under `app/`, built with
   `fyne.io/fyne/v2` (latest v2.x, pinned). Keep its logic in packages
   that don't import Fyne.
-- Vercel layout: `api/*.go` holds thin entrypoints only, all in
-  `package api`, each with a DISTINCT exported `http.HandlerFunc`
-  (`Confirm`, `Validate`, `Payments`, `Health`). Put no helpers and no
-  tests in `api/`. Shared code lives in `pkg/`, not `internal/`.
+- Vercel layout (Go preset, see T18): the root `main.go` (`package main`)
+  is the only entrypoint Vercel builds. It stays thin: it embeds `public/`,
+  reads `$PORT` and calls `pkg/server`. All routing, the APK handler and
+  graceful shutdown live in `pkg/server`, which `cmd/devserver` also uses.
+  There is no `api/` directory. Shared code lives in `pkg/`, not
+  `internal/`.
 - Secrets come only from env vars, validated through an injectable lookup
   `func(string) string`. Error messages name the variable and never
   include its value. Write `.env.example` with placeholders only.
@@ -48,7 +51,7 @@ Local CLI cmd/darajactl: OAuth -> RegisterURL (v2, v1 fallback flag), sandbox Si
 ## Env vars
 | Var | Rule | Used by |
 |---|---|---|
-| DATABASE_URL | required (Supabase pooler :6543) | functions, devserver |
+| DATABASE_URL | required (Supabase pooler :6543) | server, devserver |
 | CALLBACK_PATH_TOKEN | `^[0-9a-f]{64}$` | callbacks, darajactl |
 | APP_API_TOKEN | len >= 32 | read API |
 | DARAJA_SHORTCODE | digits | darajactl, callbacks |
@@ -77,18 +80,21 @@ Local CLI cmd/darajactl: OAuth -> RegisterURL (v2, v1 fallback flag), sandbox Si
 
 ## Layout
 ```
-go.mod  .env.example  .gitignore  .vercelignore  vercel.json  README.md
-api/ c2b_confirm.go c2b_validate.go payments.go health.go
+go.mod  main.go  main_test.go  .env.example  .gitignore  .vercelignore  vercel.json  README.md
+pkg/server (server.go: NewMux, APK handler, ListenAddr, Serve)
 pkg/config  pkg/payments  pkg/daraja (callback.go, client.go, testdata/)
 pkg/store (store.go interface, postgres.go, fake.go, postgres_integration_test.go)
 pkg/httpapi (callbacks.go, read.go, auth.go, deps.go, testdata/payments_response.golden.json)
 cmd/darajactl  cmd/devserver
 migrations/0001_create_payments.sql
-public/index.html   (chama.apk copied in at release time; git-ignored)
+public/index.html  public/chama.apk   (APK committed to git; both embedded via //go:embed public)
 app/ go.mod FyneApp.toml Icon.png main.go internal/{client,csvexport,period,money,ui}
 ```
-`.gitignore`: `.env*` except `!.env.example`, `public/*.apk`, `*.keystore`.
-`.vercelignore`: `app/`, `cmd/`, `migrations/`, `docs/`.
+`.gitignore`: `.env*` except `!.env.example`, `*.keystore`. `public/chama.apk`
+is committed (about 30 MB per new version; consider GitHub Releases later).
+`.vercelignore`: `app/`, `api/`, `cmd/`, `migrations/`, `docs/`, `.env*`
+(except `!.env.example`), `*.keystore`, `*.jks`. It must not exclude
+`main.go`, `go.mod`, `go.sum`, `pkg/` or `public/`.
 
 ## Tasks
 
@@ -133,6 +139,13 @@ app/ go.mod FyneApp.toml Icon.png main.go internal/{client,csvexport,period,mone
   `ErrShortcodeNotAllowed`.
 - Fixtures in `testdata/`: a valid v2 payload, FirstName only, missing
   TransID, bad amount, wrong shortcode and extra fields.
+- Implemented: `StorageSafeJSON(raw)` (`sanitize.go`) makes the raw body
+  storable as jsonb so a valid payment is never lost to a jsonb error.
+  Bodies with `\u0000`, lone UTF-16 surrogate escapes or invalid UTF-8 are
+  decoded and re-encoded (bad text becomes U+FFFD, NULs are removed,
+  numbers keep their text). If cleaning makes two keys of one object
+  collide, or there is trailing data, the body is rejected with
+  `ErrInvalidPayload` instead of letting one value win.
 
 ### T5 migrations/0001_create_payments.sql
 - Columns: `trans_id text pk`, `transaction_type`,
@@ -167,6 +180,10 @@ app/ go.mod FyneApp.toml Icon.png main.go internal/{client,csvexport,period,mone
   - Store error: 500.
   - Success: 200 `{"ResultCode":0,"ResultDesc":"Success"}`.
 - Validate handler: same checks, returns Accepted, never stores.
+- Implemented: Confirm stores the `StorageSafeJSON` output (logging a
+  warning when it was sanitised; an unstorable body is a 400), and each
+  store call runs under an 8s timeout (`storeTimeout`); a timeout gives
+  the normal 500 internal-error response.
 - Use `log/slog`.
 - Tests cover every branch, including that a repeated callback leaves
   exactly one row.
@@ -186,7 +203,7 @@ app/ go.mod FyneApp.toml Icon.png main.go internal/{client,csvexport,period,mone
  "payments":[{"trans_id":"","name":"","amount_cents":0,"trans_time":"2026-12-01T09:00:00+03:00","short_code":""}]}
 ```
 
-### T9 Vercel wrappers
+### T9 Vercel wrappers (superseded by T18)
 - `pkg/httpapi/deps.go` builds the config, store and handlers lazily
   with `sync.Once`. If init fails, respond 500 with a generic body.
 - `api/*.go` are thin wrappers. `Health` returns `{"ok":true}` without
@@ -198,7 +215,7 @@ app/ go.mod FyneApp.toml Icon.png main.go internal/{client,csvexport,period,mone
   `application/vnd.android.package-archive`, and an attachment
   Content-Disposition.
 
-### T10 cmd/devserver
+### T10 cmd/devserver (superseded by T18)
 - A local `net/http` mux on `:8080` that wires the same handlers.
 - It includes the `/hooks/c2b/{token}/...` routes.
 
@@ -251,6 +268,41 @@ app/ go.mod FyneApp.toml Icon.png main.go internal/{client,csvexport,period,mone
 - Build with `fyne package -os android/arm64`.
 - Check that the INTERNET permission is present.
 - Copy the APK to `public/chama.apk` and record its sha256.
+
+### T18 Vercel Go server (2026-12-11)
+- Why: the Vercel project uses the "go" framework preset, which runs one
+  long-running server from the root `main.go` on `$PORT`. The legacy
+  `api/*.go` functions with `framework: null` produced an empty build.
+- `pkg/server`:
+  - `Handlers{Confirm, Validate, Payments, Health}`; `FromDeps(d)` wires
+    them to `httpapi.Deps` (Health is `httpapi.Health`).
+  - `NewMux(h, static fs.FS)` routes:
+    - `POST /hooks/c2b/{token}/confirmation` and `/validation`; the path
+      token is copied into the `token` query param, overriding any
+      client-supplied `?token=`.
+    - `GET /api/payments`, `GET /api/health` (HEAD also reaches it).
+    - `GET /chama.apk`: missing -> plain 404 without APK headers; other
+      stat errors -> 500 (logged); present -> Content-Type
+      `application/vnd.android.package-archive`, Content-Disposition
+      `attachment; filename="chama.apk"`, served with `http.ServeFileFS`
+      (HEAD and Range supported).
+    - `GET /` -> static files (`index.html` at `/`). `POST /` is 405 and a
+      GET on a hook path is 404.
+    - The old `/api/c2b_confirm?token=` and `/api/c2b_validate` routes and
+      the `vercel.json` rewrites are gone.
+  - `ListenAddr(lookup, defaultPort)` returns `":$PORT"`.
+  - `Serve(ctx, srv, ln, shutdownTimeout)` shuts down gracefully when ctx
+    is cancelled and returns nil.
+- Root `main.go`: `//go:embed public`, `fs.Sub`, `ReadHeaderTimeout` 10s,
+  default port 3000, SIGINT/SIGTERM with a 10s shutdown, logs the address
+  only. It builds with or without `public/chama.apk` present.
+- `cmd/devserver` uses the same mux with `os.DirFS("public")`, default
+  port 8080.
+- `api/` is deleted. `vercel.json` keeps only `$schema` and the
+  `/chama.apk` headers. `.vercelignore` adds `api/`.
+- `public/chama.apk` is committed to git, so Git-triggered deploys include
+  it and the build embeds it via `//go:embed public`. Each new APK version
+  grows the repository by about 30 MB; consider GitHub Releases later.
 
 ## Out of scope (v1)
 - pull-to-refresh

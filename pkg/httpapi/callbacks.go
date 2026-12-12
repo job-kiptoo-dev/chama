@@ -1,5 +1,5 @@
-// Package httpapi holds the HTTP handlers shared by the Vercel functions and
-// the local dev server.
+// Package httpapi holds the HTTP handlers shared by the root server (deployed
+// on Vercel) and the local dev server.
 package httpapi
 
 import (

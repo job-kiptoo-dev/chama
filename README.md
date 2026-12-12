@@ -13,18 +13,22 @@ See `docs/SPEC.md` for the full specification.
   RegisterURL, sandbox Simulate).
 - `pkg/store` – storage interface, Postgres (pgx) implementation and in-memory fake.
 - `pkg/httpapi` – callback and read API HTTP handlers, plus lazy
-  dependency wiring (`deps.go`) shared by Vercel and the dev server.
-- `api/` – thin Vercel Go function entrypoints (`Confirm`, `Validate`,
-  `Payments`, `Health`). No logic lives here.
-- `cmd/devserver` – local HTTP server with the same routes as Vercel.
+  dependency wiring (`deps.go`) shared by both servers.
+- `pkg/server` – the routes (`NewMux`), the APK download handler, `$PORT`
+  handling and graceful shutdown, shared by both servers.
+- `main.go` – the production server Vercel runs (Go preset). It embeds
+  `public/` and listens on `$PORT` (default 3000). Keep it thin.
+- `cmd/devserver` – local HTTP server with the same routes, serving
+  `./public` from disk on `$PORT` (default 8080).
 - `cmd/darajactl` – CLI to register callback URLs and simulate sandbox payments.
-- `public/` – static landing page; `chama.apk` is copied in at release time.
+- `public/` – static landing page and the release `chama.apk` (committed to
+  git), both embedded into the root server binary via `//go:embed public`.
 - `migrations/` – SQL migrations (apply manually in Supabase).
 
 ## Configuration
 
-Copy `.env.example` to `.env.local` and fill in real values. Never commit
-`.env.local`.
+Copy `.env.example` to `.env` and fill in real values. Never commit `.env`
+(it is gitignored and excluded from Vercel uploads by `.env*`).
 
 ## Development
 
@@ -43,10 +47,10 @@ TEST_DATABASE_URL=postgres://... go test -tags integration ./pkg/store/...
 ## Local dev server
 
 The dev server reads the process environment only (it does not load
-`.env.local` itself). Export the variables first, for example:
+`.env` itself). Export the variables first, for example:
 
 ```sh
-set -a; . ./.env.local; set +a
+set -a; . ./.env; set +a
 go run ./cmd/devserver          # listens on :8080, override with PORT=9000
 ```
 
@@ -56,9 +60,23 @@ Routes (same as production):
 - `GET /api/payments?month=YYYY-MM` or `?from=YYYY-MM-DD&to=YYYY-MM-DD`
   with `Authorization: Bearer $APP_API_TOKEN`
 - `GET /api/health` – `{"ok":true}`, no database access
-- `/` – files from `./public` (run from the repo root)
+- `GET /chama.apk` – the APK as an Android package download (404 if absent)
+- `GET /` – files from `./public` (run from the repo root)
 
 Press Ctrl+C for a graceful shutdown.
+
+## Local server (Vercel parity)
+
+The root `main.go` is exactly what Vercel runs: `public/` is embedded at
+build time and it listens on `$PORT`. Like the dev server it only reads the
+process environment:
+
+```sh
+set -a; . ./.env; set +a; PORT=3000 go run .
+```
+
+`/api/health` and the landing page work without any env vars; the callback
+and read routes return a generic 500 until their variables are set.
 
 ## Registering callback URLs (darajactl)
 
@@ -111,14 +129,28 @@ Copy the resulting `Chama.apk` to `public/chama.apk` and record its
 
 ## Deploying to Vercel
 
+The Vercel project uses the **Go** framework preset: Vercel builds the root
+`main.go` into one long-running server and routes every request to it on
+`$PORT`. There are no `api/` functions, rewrites, build command or output
+directory; `vercel.json` only sets the `/chama.apk` download headers (the
+server sets the same headers itself). The `go 1.25.0` directive in `go.mod`
+is accepted by Vercel.
+
 1. Apply `migrations/0001_create_payments.sql` in the Supabase SQL editor.
-2. Set `DATABASE_URL`, `CALLBACK_PATH_TOKEN`, `APP_API_TOKEN`,
+2. In the Vercel project settings, set the framework preset to **Go** and
+   leave the build command, output directory and install command empty.
+3. Set `DATABASE_URL`, `CALLBACK_PATH_TOKEN`, `APP_API_TOKEN`,
    `DARAJA_SHORTCODE` (and optionally `DARAJA_CALLBACK_SHORTCODES`) in the
    Vercel project settings.
-3. Copy the release APK to `public/chama.apk` and replace
+4. Turn **Deployment Protection** (Vercel Authentication) off for the
+   environment Daraja calls. Safaricom cannot log in to Vercel, so protected
+   deployments answer its callbacks with 401 and payments are never stored.
+5. Copy the release APK to `public/chama.apk` and replace
    `APK_SHA256_PLACEHOLDER` in `public/index.html` with its `sha256sum`.
-4. Deploy. `vercel.json` rewrites `/hooks/c2b/:token/...` to the
-   `api/c2b_confirm` and `api/c2b_validate` functions and serves
-   `/chama.apk` as an Android package download.
-5. Check `https://<domain>/api/health`, then run `darajactl register-url`
-   with `PUBLIC_BASE_URL` set to the deployment's https URL.
+   Commit `public/chama.apk`: it is tracked in git, so Git-triggered
+   deploys include it, and the build embeds it into the server binary via
+   `//go:embed public`. Each new APK version grows the repository by about
+   30 MB; consider publishing APKs as GitHub Releases later.
+6. Deploy, then check `https://<domain>/api/health` and run
+   `darajactl register-url` with `PUBLIC_BASE_URL` set to the deployment's
+   https URL.

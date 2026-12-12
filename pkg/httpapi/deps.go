@@ -25,9 +25,10 @@ func PostgresStore(ctx context.Context, databaseURL string) (store.Store, error)
 }
 
 // Deps lazily builds configuration, the store and the handlers on first use,
-// once per process. This suits serverless functions: a function that only
-// serves callbacks never needs APP_API_TOKEN, and vice versa. If init fails
-// the failure is cached and every request gets a generic 500.
+// once per process, so the server starts (and /api/health answers) without
+// any env vars: the callbacks never need APP_API_TOKEN, and the read API
+// never needs the callback settings. If init fails the failure is cached and
+// every request gets a generic 500.
 type Deps struct {
 	lookup   config.Lookup
 	newStore StoreFactory
@@ -59,7 +60,7 @@ func NewDeps(lookup config.Lookup, newStore StoreFactory, logger *slog.Logger) *
 var defaultDeps = NewDeps(os.Getenv, PostgresStore, nil)
 
 // Default returns the process-wide Deps that read the real environment and
-// use Postgres. The Vercel functions and the dev server use it.
+// use Postgres. The root server and the dev server use it.
 func Default() *Deps {
 	return defaultDeps
 }
