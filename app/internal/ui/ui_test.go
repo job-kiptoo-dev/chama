@@ -3,6 +3,8 @@ package ui
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -20,24 +22,169 @@ const (
 	testToken   = "test-token-0123456789abcdef0123456789"
 )
 
-type fakeFetcher struct {
+// fakeBackend records calls and returns configurable results. Errors in
+// errs are keyed by method name; err applies to Fetch.
+type fakeBackend struct {
 	mu      sync.Mutex
 	report  client.Report
 	err     error
 	periods []period.Period
+
+	chama    *client.Chama // nil: GetChama fails with chama_not_found
+	members  []client.Member
+	errs     map[string]error
+	log      []string // registry calls, e.g. "SetLink RKTQDM7W6S 7"
+	included []bool   // includeArchived per ListMembers call
 }
 
-func (f *fakeFetcher) Fetch(_ context.Context, p period.Period) (client.Report, error) {
+func (f *fakeBackend) Fetch(_ context.Context, p period.Period) (client.Report, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.periods = append(f.periods, p)
 	return f.report, f.err
 }
 
-func (f *fakeFetcher) calls() []period.Period {
+func (f *fakeBackend) calls() []period.Period {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]period.Period(nil), f.periods...)
+}
+
+// record logs a registry call and returns its configured error.
+func (f *fakeBackend) record(method string, args ...any) error {
+	entry := method
+	for _, a := range args {
+		entry += " " + fmtArg(a)
+	}
+	f.log = append(f.log, entry)
+	return f.errs[method]
+}
+
+func fmtArg(a any) string {
+	switch v := a.(type) {
+	case *int64:
+		if v == nil {
+			return "null"
+		}
+		return strconv.FormatInt(*v, 10)
+	case *string:
+		if v == nil {
+			return "-"
+		}
+		return strconv.Quote(*v)
+	case *bool:
+		if v == nil {
+			return "-"
+		}
+		return strconv.FormatBool(*v)
+	case string:
+		return strconv.Quote(v)
+	default:
+		return fmt.Sprint(v)
+	}
+}
+
+func (f *fakeBackend) calledLog() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.log...)
+}
+
+// countCalls returns how many registry calls start with prefix.
+func (f *fakeBackend) countCalls(prefix string) int {
+	n := 0
+	for _, c := range f.calledLog() {
+		if strings.HasPrefix(c, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+func (f *fakeBackend) GetChama(context.Context) (client.Chama, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record("GetChama"); err != nil {
+		return client.Chama{}, err
+	}
+	if f.chama == nil {
+		return client.Chama{}, &client.APIError{Status: 404, Code: client.CodeChamaNotFound, Message: "chama not set up"}
+	}
+	return *f.chama, nil
+}
+
+func (f *fakeBackend) PutChama(_ context.Context, name string, cents *int64) (client.Chama, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record("PutChama", name, cents); err != nil {
+		return client.Chama{}, err
+	}
+	f.chama = &client.Chama{ID: 1, Name: name, ShortCode: "600000", MonthlyContributionCents: cents}
+	return *f.chama, nil
+}
+
+func (f *fakeBackend) ListMembers(_ context.Context, includeArchived bool) ([]client.Member, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.included = append(f.included, includeArchived)
+	if err := f.record("ListMembers", includeArchived); err != nil {
+		return nil, err
+	}
+	out := make([]client.Member, 0, len(f.members))
+	for _, m := range f.members {
+		if includeArchived || !m.Archived {
+			out = append(out, m)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeBackend) CreateMember(_ context.Context, name string, allowDup bool) (client.Member, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	// A configured duplicate_name error stops applying once duplicates
+	// are allowed, like the server.
+	if err := f.record("CreateMember", name, allowDup); err != nil && !(allowDup && isDuplicateName(err)) {
+		return client.Member{}, err
+	}
+	m := client.Member{ID: int64(len(f.members) + 1), Name: name}
+	f.members = append(f.members, m)
+	return m, nil
+}
+
+func (f *fakeBackend) UpdateMember(_ context.Context, id int64, name *string, archived *bool, allowDup bool) (client.Member, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record("UpdateMember", id, name, archived, allowDup); err != nil && !(allowDup && isDuplicateName(err)) {
+		return client.Member{}, err
+	}
+	for i := range f.members {
+		if f.members[i].ID == id {
+			if name != nil {
+				f.members[i].Name = *name
+			}
+			if archived != nil {
+				f.members[i].Archived = *archived
+			}
+			return f.members[i], nil
+		}
+	}
+	return client.Member{}, &client.APIError{Status: 404, Code: "member_not_found", Message: "member not found"}
+}
+
+func (f *fakeBackend) SetLink(_ context.Context, transID string, memberID *int64) (client.LinkResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record("SetLink", transID, memberID); err != nil {
+		return client.LinkResult{}, err
+	}
+	return client.LinkResult{TransID: transID, MemberID: memberID, Match: client.MatchLinked}, nil
+}
+
+func (f *fakeBackend) ClearLink(_ context.Context, transID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.record("ClearLink", transID)
 }
 
 func sampleReport() client.Report {
@@ -58,7 +205,7 @@ func sampleReport() client.Report {
 var testNow = time.Date(2026, 12, 11, 10, 0, 0, 0, period.EAT)
 
 // setup builds a Treasurer on a headless test app with synchronous async.
-func setup(t *testing.T, configured bool, f *fakeFetcher) (*Treasurer, fyne.App, *[]string) {
+func setup(t *testing.T, configured bool, f *fakeBackend) (*Treasurer, fyne.App, *[]string) {
 	t.Helper()
 	a := test.NewTempApp(t)
 	if configured {
@@ -67,7 +214,7 @@ func setup(t *testing.T, configured bool, f *fakeFetcher) (*Treasurer, fyne.App,
 	}
 	var factoryCalls []string
 	opts := Options{
-		NewFetcher: func(baseURL, token string) (Fetcher, error) {
+		NewBackend: func(baseURL, token string) (Backend, error) {
 			factoryCalls = append(factoryCalls, baseURL)
 			if token != testToken {
 				return nil, client.ErrInvalidConfig
@@ -85,7 +232,7 @@ func setup(t *testing.T, configured bool, f *fakeFetcher) (*Treasurer, fyne.App,
 }
 
 func TestStartUnconfiguredOpensSettings(t *testing.T) {
-	f := &fakeFetcher{}
+	f := &fakeBackend{}
 	tr, _, factoryCalls := setup(t, false, f)
 	tr.Start()
 
@@ -104,7 +251,7 @@ func TestStartUnconfiguredOpensSettings(t *testing.T) {
 }
 
 func TestStartFetchesAndRenders(t *testing.T) {
-	f := &fakeFetcher{report: sampleReport()}
+	f := &fakeBackend{report: sampleReport()}
 	tr, _, _ := setup(t, true, f)
 	tr.Start()
 
@@ -138,7 +285,7 @@ func TestStartFetchesAndRenders(t *testing.T) {
 }
 
 func TestFilterChangeRefetches(t *testing.T) {
-	f := &fakeFetcher{report: sampleReport()}
+	f := &fakeBackend{report: sampleReport()}
 	tr, _, _ := setup(t, true, f)
 	tr.Start()
 
@@ -168,7 +315,7 @@ func TestFilterChangeRefetches(t *testing.T) {
 }
 
 func TestUnauthorizedSwitchesToSettings(t *testing.T) {
-	f := &fakeFetcher{err: client.ErrUnauthorized}
+	f := &fakeBackend{err: client.ErrUnauthorized}
 	tr, _, _ := setup(t, true, f)
 	tr.Start()
 
@@ -184,7 +331,7 @@ func TestUnauthorizedSwitchesToSettings(t *testing.T) {
 }
 
 func TestFailedFetchClearsPreviousPeriod(t *testing.T) {
-	f := &fakeFetcher{report: sampleReport()}
+	f := &fakeBackend{report: sampleReport()}
 	tr, _, _ := setup(t, true, f)
 	tr.Start()
 	if !tr.haveData || tr.paymentsList.Length() != 2 {
@@ -218,7 +365,7 @@ func TestFailedFetchClearsPreviousPeriod(t *testing.T) {
 }
 
 func TestRangeTooLargeStaysOnPayments(t *testing.T) {
-	f := &fakeFetcher{err: client.ErrRangeTooLarge}
+	f := &fakeBackend{err: client.ErrRangeTooLarge}
 	tr, _, _ := setup(t, true, f)
 	tr.Start()
 	if tr.tabs.Selected() != tr.paymentsTab {
@@ -227,7 +374,7 @@ func TestRangeTooLargeStaysOnPayments(t *testing.T) {
 }
 
 func TestStaleResultDropped(t *testing.T) {
-	f := &fakeFetcher{report: sampleReport()}
+	f := &fakeBackend{report: sampleReport()}
 	tr, _, _ := setup(t, true, f)
 	tr.seq = 5
 	tr.applyResult(4, sampleReport(), nil)
@@ -237,7 +384,7 @@ func TestStaleResultDropped(t *testing.T) {
 }
 
 func TestSaveSettingsPersistsAndFetches(t *testing.T) {
-	f := &fakeFetcher{report: sampleReport()}
+	f := &fakeBackend{report: sampleReport()}
 	tr, a, _ := setup(t, false, f)
 
 	tr.baseURLEntry.SetText("  " + testBaseURL + "  ")
@@ -259,7 +406,7 @@ func TestSaveSettingsPersistsAndFetches(t *testing.T) {
 }
 
 func TestSaveWithPrefilledDefaultServer(t *testing.T) {
-	f := &fakeFetcher{report: sampleReport()}
+	f := &fakeBackend{report: sampleReport()}
 	tr, a, _ := setup(t, false, f)
 	if tr.baseURLEntry.Text != DefaultBaseURL {
 		t.Fatalf("base URL entry = %q, want %q", tr.baseURLEntry.Text, DefaultBaseURL)
@@ -280,7 +427,7 @@ func TestSaveWithPrefilledDefaultServer(t *testing.T) {
 }
 
 func TestLegacyPlaceholderIsUnconfigured(t *testing.T) {
-	f := &fakeFetcher{report: sampleReport()}
+	f := &fakeBackend{report: sampleReport()}
 	tr, a, factoryCalls := setup(t, false, f)
 	a.Preferences().SetString(prefBaseURL, legacyPlaceholderBaseURL)
 	a.Preferences().SetString(prefToken, testToken)
@@ -295,7 +442,7 @@ func TestLegacyPlaceholderIsUnconfigured(t *testing.T) {
 }
 
 func TestSaveSettingsRejectsInvalid(t *testing.T) {
-	f := &fakeFetcher{}
+	f := &fakeBackend{}
 	tr, a, _ := setup(t, false, f)
 	tr.baseURLEntry.SetText(testBaseURL)
 	tr.tokenEntry.SetText("wrong")
@@ -309,7 +456,7 @@ func TestSaveSettingsRejectsInvalid(t *testing.T) {
 }
 
 func TestTestConnectionDoesNotSave(t *testing.T) {
-	f := &fakeFetcher{report: sampleReport()}
+	f := &fakeBackend{report: sampleReport()}
 	tr, a, _ := setup(t, false, f)
 	tr.baseURLEntry.SetText(testBaseURL)
 	tr.tokenEntry.SetText(testToken)
@@ -350,7 +497,7 @@ func TestWriteAndClose(t *testing.T) {
 }
 
 func TestExportWithoutDataDoesNothing(t *testing.T) {
-	tr, _, _ := setup(t, false, &fakeFetcher{})
+	tr, _, _ := setup(t, false, &fakeBackend{})
 	tr.export() // must show an info dialog, not a file dialog, and not panic
 	if tr.haveData {
 		t.Error("unexpected data")

@@ -80,3 +80,13 @@ func MonthRange(t time.Time) Range {
 	start := time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, EAT)
 	return Range{Start: start, End: start.AddDate(0, 1, 0)}
 }
+
+// IsCalendarMonth reports whether r is exactly one EAT calendar month: Start
+// is the 1st at 00:00 EAT and End is one month later.
+func (r Range) IsCalendarMonth() bool {
+	s := r.Start.In(EAT)
+	if s.Day() != 1 || s.Hour() != 0 || s.Minute() != 0 || s.Second() != 0 || s.Nanosecond() != 0 {
+		return false
+	}
+	return r.End.Equal(s.AddDate(0, 1, 0))
+}

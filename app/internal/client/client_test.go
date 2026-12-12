@@ -19,8 +19,11 @@ import (
 
 const testToken = "test-token-0123456789abcdef0123456789"
 
-// goldenPath is the server's read API contract, shared with the root module.
-var goldenPath = filepath.Join("..", "..", "..", "pkg", "httpapi", "testdata", "payments_response.golden.json")
+// goldenDir holds the server's API contract, shared with the root module.
+var goldenDir = filepath.Join("..", "..", "..", "pkg", "httpapi", "testdata")
+
+// goldenPath is the server's read API contract.
+var goldenPath = filepath.Join(goldenDir, "payments_response.golden.json")
 
 func readGolden(t *testing.T) []byte {
 	t.Helper()
@@ -79,6 +82,12 @@ func TestContractGolden(t *testing.T) {
 	}
 	if _, off := p.TransTime.Zone(); off != 3*3600 {
 		t.Errorf("offset = %d, want EAT", off)
+	}
+	if p.Match != MatchUnmatched || p.MemberID != nil || p.MemberName != "" {
+		t.Errorf("payment member fields = %+v", p)
+	}
+	if rep.UnmatchedCount != 4 || rep.UnmatchedTotalCents != 300050 || rep.ByMember == nil || len(rep.ByMember) != 0 {
+		t.Errorf("member summary = %d / %d / %+v", rep.UnmatchedTotalCents, rep.UnmatchedCount, rep.ByMember)
 	}
 
 	// Re-encoding must reproduce the golden JSON exactly (modulo layout).

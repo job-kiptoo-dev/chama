@@ -72,7 +72,7 @@ func TestPaymentsAuth(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := NewRead(store.NewFake(), tt.configured, func() time.Time { return fixedNow }, quietLogger())
+			h := NewRead(store.NewFake(), store.NewFake(), tt.configured, func() time.Time { return fixedNow }, quietLogger())
 			rec := getPayments(h, "", tt.auth)
 			if rec.Code != tt.wantStatus {
 				t.Fatalf("status = %d, want %d", rec.Code, tt.wantStatus)
@@ -108,7 +108,7 @@ func TestPaymentsErrors(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			st := store.NewFake()
 			st.ListErr = tt.listErr
-			h := NewRead(st, testAPIToken, func() time.Time { return fixedNow }, quietLogger())
+			h := NewRead(st, st, testAPIToken, func() time.Time { return fixedNow }, quietLogger())
 			req := httptest.NewRequest(tt.method, "/api/payments"+tt.query, nil)
 			req.Header.Set("Authorization", "Bearer "+testAPIToken)
 			rec := httptest.NewRecorder()
@@ -145,7 +145,7 @@ func TestPaymentsCap(t *testing.T) {
 			for i := 0; i < tt.rows; i++ {
 				seedPayment(t, st, fmt.Sprintf("CAP%07d", i), "member", "", 100, base.Add(time.Duration(i)*time.Second))
 			}
-			h := NewRead(st, testAPIToken, func() time.Time { return fixedNow }, quietLogger())
+			h := NewRead(st, st, testAPIToken, func() time.Time { return fixedNow }, quietLogger())
 			rec := getPayments(h, "?month=2026-12", "Bearer "+testAPIToken)
 			if rec.Code != tt.wantStatus {
 				t.Fatalf("status = %d, want %d", rec.Code, tt.wantStatus)
@@ -167,12 +167,13 @@ func TestPaymentsCap(t *testing.T) {
 }
 
 func TestPaymentsEmptyUsesCurrentMonthAndEmptyArrays(t *testing.T) {
-	h := NewRead(store.NewFake(), testAPIToken, func() time.Time { return fixedNow }, quietLogger())
+	h := NewRead(store.NewFake(), store.NewFake(), testAPIToken, func() time.Time { return fixedNow }, quietLogger())
 	rec := getPayments(h, "", "Bearer "+testAPIToken)
 	if rec.Code != 200 {
 		t.Fatalf("status = %d", rec.Code)
 	}
-	want := `{"from":"2026-12-01","to":"2026-12-31","total_cents":0,"count":0,"by_payer":[],"payments":[]}`
+	want := `{"from":"2026-12-01","to":"2026-12-31","total_cents":0,"count":0,"by_payer":[],"payments":[],` +
+		`"unmatched_total_cents":0,"unmatched_count":0,"by_member":[]}`
 	if rec.Body.String() != want {
 		t.Errorf("body = %s\nwant   %s", rec.Body.String(), want)
 	}
@@ -193,7 +194,7 @@ func TestPaymentsGolden(t *testing.T) {
 	// Outside the month, must not appear.
 	seedPayment(t, st, "RKTQDM7W6X", "OUT", "SIDE", 999, time.Date(2027, 1, 1, 0, 0, 0, 0, payments.EAT))
 
-	h := NewRead(st, testAPIToken, func() time.Time { return fixedNow }, quietLogger())
+	h := NewRead(st, st, testAPIToken, func() time.Time { return fixedNow }, quietLogger())
 	rec := getPayments(h, "?from=2026-12-01&to=2026-12-31", "Bearer "+testAPIToken)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d (body %q)", rec.Code, rec.Body.String())
@@ -227,7 +228,7 @@ func TestPaymentsGolden(t *testing.T) {
 }
 
 func TestPaymentsStoreTimeout(t *testing.T) {
-	h := NewRead(blockingStore{}, testAPIToken, func() time.Time { return fixedNow }, quietLogger())
+	h := NewRead(blockingStore{}, store.NewFake(), testAPIToken, func() time.Time { return fixedNow }, quietLogger())
 	if h.timeout != storeTimeout {
 		t.Fatalf("default timeout = %v, want %v", h.timeout, storeTimeout)
 	}

@@ -26,28 +26,43 @@
       "name": "Unknown",
       "amount_cents": 25000,
       "trans_time": "2026-12-31T23:59:00+03:00",
-      "short_code": "600000"
+      "short_code": "600000",
+      "member_id": null,
+      "member_name": "",
+      "match": "unmatched"
     },
     {
       "trans_id": "RKTQDM7W6U",
       "name": "Jane",
       "amount_cents": 50000,
       "trans_time": "2026-12-03T18:30:00+03:00",
-      "short_code": "600000"
+      "short_code": "600000",
+      "member_id": null,
+      "member_name": "",
+      "match": "unmatched"
     },
     {
       "trans_id": "RKTQDM7W6T",
       "name": "Jane",
       "amount_cents": 100000,
       "trans_time": "2026-12-02T10:15:00+03:00",
-      "short_code": "600000"
+      "short_code": "600000",
+      "member_id": null,
+      "member_name": "",
+      "match": "unmatched"
     },
     {
       "trans_id": "RKTQDM7W6S",
       "name": "John Doe",
       "amount_cents": 125050,
       "trans_time": "2026-12-01T09:00:00+03:00",
-      "short_code": "600000"
+      "short_code": "600000",
+      "member_id": null,
+      "member_name": "",
+      "match": "unmatched"
     }
-  ]
+  ],
+  "unmatched_total_cents": 300050,
+  "unmatched_count": 4,
+  "by_member": []
 }

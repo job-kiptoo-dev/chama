@@ -1,6 +1,7 @@
 // Package ui builds the Chama treasurer screens with Fyne. Business logic
-// lives in the Fyne-free packages (client, period, money, csvexport); this
-// package only wires them to widgets.
+// lives in the Fyne-free packages (client, period, money, csvexport) and
+// the Fyne-free files of this package (format.go, members.go, kes.go,
+// settings.go); the rest only wires them to widgets.
 package ui
 
 import (
@@ -40,35 +41,64 @@ const (
 	optCustomRange = "Custom range…"
 )
 
+// Payments filter options.
+const (
+	optAllPayments    = "All payments"
+	optNeedsAttention = "Needs attention"
+)
+
+// Totals view options.
+const (
+	optByMember = "By member"
+	optByPayer  = "By payer name"
+)
+
 // fetchTimeout bounds a whole fetch, on top of the client's HTTP timeout.
 const fetchTimeout = client.Timeout + 5*time.Second
 
 var errNotConfigured = errors.New("server address and token are not set")
 
-// Fetcher loads a report for a period. *client.Client implements it.
-type Fetcher interface {
+// Backend is the server API the app uses. *client.Client implements it.
+type Backend interface {
 	Fetch(ctx context.Context, p period.Period) (client.Report, error)
+	GetChama(ctx context.Context) (client.Chama, error)
+	PutChama(ctx context.Context, name string, contributionCents *int64) (client.Chama, error)
+	ListMembers(ctx context.Context, includeArchived bool) ([]client.Member, error)
+	CreateMember(ctx context.Context, name string, allowDup bool) (client.Member, error)
+	UpdateMember(ctx context.Context, id int64, name *string, archived *bool, allowDup bool) (client.Member, error)
+	SetLink(ctx context.Context, transID string, memberID *int64) (client.LinkResult, error)
+	ClearLink(ctx context.Context, transID string) error
 }
 
-// FetcherFactory builds a Fetcher from the saved settings, validating them.
-type FetcherFactory func(baseURL, token string) (Fetcher, error)
+var _ Backend = (*client.Client)(nil)
 
-// NewClientFetcher is the production FetcherFactory.
-func NewClientFetcher(baseURL, token string) (Fetcher, error) {
-	c, err := client.NewClient(baseURL, token, nil)
+// BackendFactory builds a Backend from the saved settings, validating them.
+type BackendFactory func(baseURL, token string) (Backend, error)
+
+// NewClientFetcher builds the production client from the settings.
+func NewClientFetcher(baseURL, token string) (*client.Client, error) {
+	return client.NewClient(baseURL, token, nil)
+}
+
+// newClientBackend is the production BackendFactory.
+func newClientBackend(baseURL, token string) (Backend, error) {
+	c, err := NewClientFetcher(baseURL, token)
 	if err != nil {
-		return nil, err
+		return nil, err // never a typed-nil Backend
 	}
 	return c, nil
 }
 
 // Options holds injectable dependencies. Zero values get production defaults.
 type Options struct {
-	NewFetcher FetcherFactory
+	NewBackend BackendFactory
 	Now        func() time.Time
 	// Async runs network work off the UI goroutine. Defaults to `go fn()`.
 	Async func(fn func())
 }
+
+// rowText is a precomputed twoLineRow.
+type rowText struct{ title, value, detail, extra string }
 
 // Treasurer is the app's main view. All fields are touched only on the
 // Fyne UI goroutine; network results come back through fyne.Do.
@@ -80,8 +110,11 @@ type Treasurer struct {
 	tabs         *container.AppTabs
 	paymentsTab  *container.TabItem
 	totalsTab    *container.TabItem
+	membersTab   *container.TabItem
 	settingsTab  *container.TabItem
 	periodSelect *widget.Select
+	filterSelect *widget.Select
+	totalsSelect *widget.Select
 	periodLabel  *widget.Label
 	summary      *widget.Label
 	totalsHeader *widget.Label
@@ -98,13 +131,20 @@ type Treasurer struct {
 	haveData  bool
 	seq       int // increments per fetch so stale results are dropped
 	reverting bool
+
+	filter        string    // optAllPayments or optNeedsAttention
+	totalsMode    string    // optByMember or optByPayer
+	totalsModeSet bool      // the user picked totalsMode; keep it
+	totalRows     []rowText // rows of the totals list
+	settingTotals bool      // totalsSelect changed by code, not the user
+	members       membersView
 }
 
 // New builds the UI. Call Content for the window content and Start once the
 // app is running.
 func New(a fyne.App, w fyne.Window, opts Options) *Treasurer {
-	if opts.NewFetcher == nil {
-		opts.NewFetcher = NewClientFetcher
+	if opts.NewBackend == nil {
+		opts.NewBackend = newClientBackend
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now
@@ -112,7 +152,7 @@ func New(a fyne.App, w fyne.Window, opts Options) *Treasurer {
 	if opts.Async == nil {
 		opts.Async = func(fn func()) { go fn() }
 	}
-	t := &Treasurer{app: a, win: w, opts: opts, choice: optThisMonth}
+	t := &Treasurer{app: a, win: w, opts: opts, choice: optThisMonth, filter: optAllPayments, totalsMode: optByPayer}
 	t.build()
 	return t
 }
@@ -120,7 +160,8 @@ func New(a fyne.App, w fyne.Window, opts Options) *Treasurer {
 // Content returns the root canvas object.
 func (t *Treasurer) Content() fyne.CanvasObject { return t.tabs }
 
-// Start loads the current period, or opens Settings on first run.
+// Start loads the current period and the members, or opens Settings on
+// first run.
 func (t *Treasurer) Start() { t.refresh() }
 
 func (t *Treasurer) build() {
@@ -149,31 +190,45 @@ func (t *Treasurer) build() {
 			row.set(name, amount, code, date)
 		},
 	)
-	t.paymentsList.OnSelected = func(id widget.ListItemID) { t.paymentsList.Unselect(id) }
+	t.paymentsList.OnSelected = func(id widget.ListItemID) {
+		t.paymentsList.Unselect(id)
+		if id >= 0 && id < len(t.rows) {
+			t.openLinkDialog(t.rows[id])
+		}
+	}
+
+	t.filterSelect = widget.NewSelect([]string{optAllPayments, optNeedsAttention}, nil)
+	t.filterSelect.SetSelected(optAllPayments)
+	t.filterSelect.OnChanged = t.onFilterChanged
 
 	t.totalsList = widget.NewList(
-		func() int { return len(t.report.ByPayer) },
+		func() int { return len(t.totalRows) },
 		func() fyne.CanvasObject { return newTwoLineRow() },
 		func(id widget.ListItemID, o fyne.CanvasObject) {
 			row, ok := o.(*twoLineRow)
-			if !ok || id < 0 || id >= len(t.report.ByPayer) {
+			if !ok || id < 0 || id >= len(t.totalRows) {
 				return
 			}
-			name, total, count := payerRowText(t.report.ByPayer[id])
-			row.set(name, total, count, "")
+			r := t.totalRows[id]
+			row.set(r.title, r.value, r.detail, r.extra)
 		},
 	)
 	t.totalsList.OnSelected = func(id widget.ListItemID) { t.totalsList.Unselect(id) }
 
+	t.totalsSelect = widget.NewSelect([]string{optByMember, optByPayer}, nil)
+	t.totalsSelect.SetSelected(t.totalsMode)
+	t.totalsSelect.OnChanged = t.onTotalsModeChanged
+
 	toolbar := container.NewBorder(nil, nil, nil, container.NewHBox(refresh, export), t.periodSelect)
-	paymentsTop := container.NewVBox(toolbar, t.periodLabel, t.summary, t.status)
+	paymentsTop := container.NewVBox(toolbar, t.filterSelect, t.periodLabel, t.summary, t.status)
 	t.paymentsTab = container.NewTabItemWithIcon("Payments", theme.ListIcon(),
 		container.NewBorder(paymentsTop, nil, nil, nil, t.paymentsList))
 	t.totalsTab = container.NewTabItemWithIcon("Totals", theme.AccountIcon(),
-		container.NewBorder(t.totalsHeader, nil, nil, nil, t.totalsList))
+		container.NewBorder(container.NewVBox(t.totalsSelect, t.totalsHeader), nil, nil, nil, t.totalsList))
+	t.membersTab = container.NewTabItemWithIcon("Members", theme.AccountIcon(), t.buildMembers())
 	t.settingsTab = container.NewTabItemWithIcon("Settings", theme.SettingsIcon(), t.buildSettings())
 
-	t.tabs = container.NewAppTabs(t.paymentsTab, t.totalsTab, t.settingsTab)
+	t.tabs = container.NewAppTabs(t.paymentsTab, t.totalsTab, t.membersTab, t.settingsTab)
 }
 
 func (t *Treasurer) buildSettings() fyne.CanvasObject {
@@ -199,17 +254,17 @@ func (t *Treasurer) buildSettings() fyne.CanvasObject {
 	return container.NewVBox(form, container.NewHBox(layout.NewSpacer(), testConn, save), note)
 }
 
-// fetcherFromPrefs builds a Fetcher from saved settings.
-func (t *Treasurer) fetcherFromPrefs() (Fetcher, error) {
+// backendFromPrefs builds a Backend from saved settings.
+func (t *Treasurer) backendFromPrefs() (Backend, error) {
 	prefs := t.app.Preferences()
-	return t.fetcherFor(prefs.String(prefBaseURL), prefs.String(prefToken))
+	return t.backendFor(prefs.String(prefBaseURL), prefs.String(prefToken))
 }
 
-func (t *Treasurer) fetcherFor(baseURL, token string) (Fetcher, error) {
+func (t *Treasurer) backendFor(baseURL, token string) (Backend, error) {
 	if !settingsConfigured(baseURL, token) {
 		return nil, errNotConfigured
 	}
-	return t.opts.NewFetcher(strings.TrimSpace(baseURL), strings.TrimSpace(token))
+	return t.opts.NewBackend(strings.TrimSpace(baseURL), strings.TrimSpace(token))
 }
 
 func (t *Treasurer) currentPeriod() period.Period {
@@ -301,9 +356,10 @@ func (t *Treasurer) applyCustom(choice string, p period.Period) {
 	t.refresh()
 }
 
-// refresh fetches the current period in the background.
+// refresh fetches the current period and reloads the chama and members in
+// the background.
 func (t *Treasurer) refresh() {
-	f, err := t.fetcherFromPrefs()
+	f, err := t.backendFromPrefs()
 	if err != nil {
 		if errors.Is(err, errNotConfigured) {
 			t.status.SetText("Enter the server address and token in Settings.")
@@ -324,6 +380,7 @@ func (t *Treasurer) refresh() {
 		rep, err := f.Fetch(ctx, p)
 		fyne.Do(func() { t.applyResult(seq, rep, err) })
 	})
+	t.loadRegistry()
 }
 
 func (t *Treasurer) applyResult(seq int, rep client.Report, err error) {
@@ -339,23 +396,93 @@ func (t *Treasurer) applyResult(seq int, rep client.Report, err error) {
 		return
 	}
 	t.report = rep
-	t.rows = rep.NewestFirst()
 	t.haveData = true
 	t.summary.SetText(summaryText(rep))
 	t.totalsHeader.SetText(summaryText(rep))
-	if len(t.rows) == 0 {
+	if !t.totalsModeSet {
+		mode := optByPayer
+		if len(rep.ByMember) > 0 {
+			mode = optByMember
+		}
+		t.setTotalsMode(mode)
+	}
+	t.applyFilter()
+	t.applyTotals()
+}
+
+// applyFilter rebuilds the payment rows from the report and the filter.
+func (t *Treasurer) applyFilter() {
+	all := t.report.NewestFirst()
+	t.rows = all
+	if t.filter == optNeedsAttention {
+		t.rows = make([]client.Payment, 0, len(all))
+		for _, p := range all {
+			if needsAttention(p) {
+				t.rows = append(t.rows, p)
+			}
+		}
+	}
+	switch {
+	case !t.haveData:
+	case len(all) == 0:
 		t.status.SetText("No payments in this period.")
-	} else {
+	case len(t.rows) == 0:
+		t.status.SetText("No payments need attention.")
+	default:
 		t.status.SetText("")
 	}
 	t.paymentsList.Refresh()
+}
+
+func (t *Treasurer) onFilterChanged(choice string) {
+	t.filter = choice
+	t.applyFilter()
+}
+
+// applyTotals rebuilds the totals rows from the report and the mode.
+func (t *Treasurer) applyTotals() {
+	t.totalRows = nil
+	if t.totalsMode == optByMember {
+		if t.report.UnmatchedCount > 0 {
+			name, total, count := unmatchedRowText(t.report)
+			t.totalRows = append(t.totalRows, rowText{name, total, count, ""})
+		}
+		for _, mt := range t.report.ByMember {
+			name, total, detail, extra := memberTotalRowText(mt)
+			t.totalRows = append(t.totalRows, rowText{name, total, detail, extra})
+		}
+	} else {
+		for _, pt := range t.report.ByPayer {
+			name, total, count := payerRowText(pt)
+			t.totalRows = append(t.totalRows, rowText{name, total, count, ""})
+		}
+	}
 	t.totalsList.Refresh()
+}
+
+func (t *Treasurer) onTotalsModeChanged(choice string) {
+	if t.settingTotals {
+		return
+	}
+	t.totalsMode = choice
+	t.totalsModeSet = true
+	t.applyTotals()
+}
+
+// setTotalsMode changes the totals mode without marking it as the user's
+// choice.
+func (t *Treasurer) setTotalsMode(mode string) {
+	t.totalsMode = mode
+	t.settingTotals = true
+	t.totalsSelect.SetSelected(mode)
+	t.settingTotals = false
 }
 
 // clearData empties the report, rows, summaries and lists.
 func (t *Treasurer) clearData() {
 	t.report = client.Report{}
 	t.rows = nil
+	t.totalRows = nil
 	t.haveData = false
 	t.summary.SetText("")
 	t.totalsHeader.SetText("")
@@ -366,15 +493,18 @@ func (t *Treasurer) clearData() {
 func (t *Treasurer) showError(err error) {
 	f := friendlyError(err)
 	dialog.ShowInformation(f.title, f.message, t.win)
-	if f.toSettings {
+	switch {
+	case f.toSettings:
 		t.tabs.Select(t.settingsTab)
+	case f.toMembers:
+		t.tabs.Select(t.membersTab)
 	}
 }
 
 func (t *Treasurer) saveSettings() {
 	baseURL := strings.TrimSpace(t.baseURLEntry.Text)
 	token := strings.TrimSpace(t.tokenEntry.Text)
-	if _, err := t.fetcherFor(baseURL, token); err != nil {
+	if _, err := t.backendFor(baseURL, token); err != nil {
 		f := friendlyError(err)
 		dialog.ShowInformation(f.title, f.message, t.win)
 		return
@@ -388,7 +518,7 @@ func (t *Treasurer) saveSettings() {
 
 // testConnection checks the entered (not necessarily saved) settings.
 func (t *Treasurer) testConnection() {
-	f, err := t.fetcherFor(t.baseURLEntry.Text, t.tokenEntry.Text)
+	f, err := t.backendFor(t.baseURLEntry.Text, t.tokenEntry.Text)
 	if err != nil {
 		fr := friendlyError(err)
 		dialog.ShowInformation(fr.title, fr.message, t.win)

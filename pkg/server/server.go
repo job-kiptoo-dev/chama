@@ -1,7 +1,7 @@
 // Package server builds the single HTTP server that runs both locally
 // (cmd/devserver) and on Vercel (the root main.go, Go preset): the Daraja
-// callback hooks, the read API, the health check, the APK download and the
-// static landing page.
+// callback hooks, the read API, the chama/member registry API, the health
+// check, the APK download and the static landing page.
 package server
 
 import (
@@ -30,6 +30,14 @@ type Handlers struct {
 	Validate http.HandlerFunc
 	Payments http.HandlerFunc
 	Health   http.HandlerFunc
+
+	Chama        http.HandlerFunc
+	PutChama     http.HandlerFunc
+	Members      http.HandlerFunc
+	CreateMember http.HandlerFunc
+	UpdateMember http.HandlerFunc
+	SetLink      http.HandlerFunc
+	ClearLink    http.HandlerFunc
 }
 
 // FromDeps returns the handlers backed by d. Health never touches d.
@@ -39,6 +47,14 @@ func FromDeps(d *httpapi.Deps) Handlers {
 		Validate: d.Validate,
 		Payments: d.Payments,
 		Health:   httpapi.Health,
+
+		Chama:        d.Chama,
+		PutChama:     d.PutChama,
+		Members:      d.Members,
+		CreateMember: d.CreateMember,
+		UpdateMember: d.UpdateMember,
+		SetLink:      d.SetLink,
+		ClearLink:    d.ClearLink,
 	}
 }
 
@@ -49,6 +65,13 @@ func NewMux(h Handlers, static fs.FS) *http.ServeMux {
 	mux.Handle("POST /hooks/c2b/{token}/confirmation", withPathToken(h.Confirm))
 	mux.Handle("POST /hooks/c2b/{token}/validation", withPathToken(h.Validate))
 	mux.Handle("GET /api/payments", h.Payments)
+	mux.Handle("GET /api/chama", h.Chama)
+	mux.Handle("PUT /api/chama", h.PutChama)
+	mux.Handle("GET /api/members", h.Members)
+	mux.Handle("POST /api/members", h.CreateMember)
+	mux.Handle("PATCH /api/members/{id}", h.UpdateMember)
+	mux.Handle("PUT /api/payments/{trans_id}/link", h.SetLink)
+	mux.Handle("DELETE /api/payments/{trans_id}/link", h.ClearLink)
 	mux.Handle("GET /api/health", h.Health)
 	mux.Handle("GET /"+apkName, apkHandler(static))
 	mux.Handle("GET /", http.FileServerFS(static))

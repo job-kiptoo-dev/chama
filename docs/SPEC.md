@@ -54,8 +54,8 @@ Local CLI cmd/darajactl: OAuth -> RegisterURL (v2, v1 fallback flag), sandbox Si
 | DATABASE_URL | required (Supabase pooler :6543) | server, devserver |
 | CALLBACK_PATH_TOKEN | `^[0-9a-f]{64}$` | callbacks, darajactl |
 | APP_API_TOKEN | len >= 32 | read API |
-| DARAJA_SHORTCODE | digits | darajactl, callbacks |
-| DARAJA_CALLBACK_SHORTCODES | optional comma list of digits; default = DARAJA_SHORTCODE | callbacks |
+| DARAJA_SHORTCODE | digits | darajactl, callbacks, registry API (chama short code) |
+| DARAJA_CALLBACK_SHORTCODES | optional comma list of digits; default = DARAJA_SHORTCODE | callbacks, registry API (first entry if DARAJA_SHORTCODE unset) |
 | DARAJA_ENV | `sandbox`/`production`, default sandbox | darajactl |
 | DARAJA_CONSUMER_KEY / DARAJA_CONSUMER_SECRET | required for darajactl only | darajactl |
 | PUBLIC_BASE_URL | must be https:// | darajactl |
@@ -83,11 +83,14 @@ Local CLI cmd/darajactl: OAuth -> RegisterURL (v2, v1 fallback flag), sandbox Si
 go.mod  main.go  main_test.go  .env.example  .gitignore  .vercelignore  vercel.json  README.md
 pkg/server (server.go: NewMux, APK handler, ListenAddr, Serve)
 pkg/config  pkg/payments  pkg/daraja (callback.go, client.go, testdata/)
-pkg/store (store.go interface, postgres.go, fake.go, postgres_integration_test.go)
-pkg/httpapi (callbacks.go, read.go, auth.go, deps.go, testdata/payments_response.golden.json)
+pkg/members (doc.go model, names.go, match.go, ledger.go; pure, no I/O)
+pkg/store (store.go Store, registry.go Registry/Backend, postgres.go, postgres_registry.go,
+           fake.go, fake_registry.go, postgres_integration_test.go)
+pkg/httpapi (callbacks.go, read.go, registry.go, jsonio.go, auth.go, deps.go,
+             testdata/{payments_response,payments_with_members,chama_response,members_response}.golden.json)
 cmd/darajactl  cmd/devserver  cmd/apkmanifest (main.go, manifest.go, apk.go, testdata/)
 scripts/create-release-keystore.sh  scripts/build-apk.sh
-migrations/0001_create_payments.sql
+migrations/0001_create_payments.sql  migrations/0002_members.sql
 public/index.html  public/chama.apk   (APK committed to git; both embedded via //go:embed public)
 app/ go.mod FyneApp.toml Icon.png main.go internal/{client,csvexport,period,money,ui}
 ```
@@ -240,8 +243,8 @@ is committed (about 30 MB per new version; consider GitHub Releases later).
   - a note that a treasurer token is needed
 
 ### T13–T16 Fyne app (`app/`)
-- **FyneApp.toml:** ID `ke.chama.treasurer`, Name `Chama`, Version `1.1.0`
-  (Build 3; was 1.0.0 before T19).
+- **FyneApp.toml:** ID `ke.chama.treasurer`, Name `Chama`, Version `1.2.0`
+  (Build 4 since T20; 1.1.0 Build 3 in T19, 1.0.0 before).
 - **`internal/client`:** `Fetch(ctx, from, to)` returns a `Report`.
   - Errors: `ErrUnauthorized` (401), `ErrRangeTooLarge` (422).
   - The base URL must be https, except localhost/127.0.0.1.
@@ -362,10 +365,120 @@ is committed (about 30 MB per new version; consider GitHub Releases later).
   (release key). Users uninstall 1.0.0 first and re-enter their token; the
   landing page says so and shows the signing certificate SHA-256.
 
+### T20 Chama setup, members and matching (2026-12-12) — server and app
+- Why: the treasurer wants contributions per member, not per M-Pesa
+  payer name. The app part is a later phase.
+- Matching happens at READ time (`GET /api/payments`), never in the
+  callback, so editing members re-matches every payment. Rules
+  (`pkg/members`, pure):
+  - `Tokens(s)`: upper-case; any rune that is not a letter or digit
+    separates words; words under 2 runes dropped; deduped; sorted.
+    `MatchKey` = tokens joined by spaces.
+  - Payer tokens come from FirstName+MiddleName+LastName, never
+    PayerName ("Unknown" matches nobody).
+  - Candidate: P == M (P non-empty), or P ⊂ M with |P| >= 2, or M ⊂ P with
+    |M| >= 2. Eligible: not archived, or the payment is before
+    `archived_at`.
+  - Empty P or 0 candidates -> `unmatched`; 1 -> `auto`; >= 2 ->
+    `ambiguous` (no tie-break).
+  - A manual link wins: link to a member -> `linked` (archived members
+    allowed); link with null member -> `excluded`.
+  - `NormalizeName`: whitespace collapsed, valid UTF-8, no control runes,
+    1..80 runes, non-empty MatchKey. Errors never echo the input.
+- Ledger (`BuildLedger`): `by_member` lists members active at some point
+  after the range start (archived_at null or after Start) plus any member
+  with a linked/auto payment in range, sorted by lower-cased name then id.
+  `expected_cents`/`balance_cents` are set only when the range is exactly
+  one EAT calendar month (`Range.IsCalendarMonth`), the chama has a monthly
+  contribution and the member was not archived before the range end.
+  `unmatched_*` counts ambiguous + unmatched (not excluded).
+- `migrations/0002_members.sql`: `chamas` (singleton row; name 1..80,
+  digit short_code unique, contribution null or 1..1e10 cents),
+  `members` (chama_id fk restrict, name 1..80, non-empty name_key,
+  archived_at; index (chama_id, name_key), names not unique),
+  `payment_links` (trans_id pk fk payments cascade, member_id null fk
+  members restrict). Named constraints, RLS on, no policies, idempotent.
+- `pkg/store`: `Store` unchanged. New `Registry` (GetChama, UpsertChama,
+  ListMembers, GetMember, CreateMember, UpdateMember, SetLink, DeleteLink,
+  ListLinksRange) and `Backend{Store; Registry}`; Postgres maps FK
+  violations by constraint name to `ErrPaymentNotFound` /
+  `ErrMemberNotFound` / `ErrChamaNotFound`. Shared contract test runs on
+  the Fake and (integration tag) Postgres; the latter skips when a real
+  chama exists.
+- `pkg/config`: `Read.ChamaShortcode` = DARAJA_SHORTCODE, else the first
+  DARAJA_CALLBACK_SHORTCODES entry, else "" (not an error; invalid values
+  are config errors).
+- `GET /api/payments`: additive fields only (existing keys unchanged):
+  top-level `unmatched_total_cents`, `unmatched_count`, `by_member[]
+  {member_id, name, archived, total_cents, count, expected_cents|null,
+  balance_cents|null}`; per payment `member_id|null`, `member_name` (""
+  if none), `match`. No chama -> all unmatched, `by_member: []`. Registry
+  errors -> 500 with the existing internal body.
+- Registry API (same bearer token, `Cache-Control: no-store`, bodies max
+  4 KB, unknown fields and trailing data rejected, errors
+  `{"error","code"}`):
+  - `GET /api/chama` -> 200 / 404 `chama_not_found`.
+  - `PUT /api/chama {"name","monthly_contribution_cents"|null}` (both
+    required) -> 201 created / 200 updated; the short code comes from
+    config, 503 `not_configured` when empty.
+  - `GET /api/members?include_archived=true` -> `{"members":[...]}`
+    sorted by lower(name), id; no chama -> `[]`. Any other value of
+    include_archived means false.
+  - `POST /api/members {"name","allow_duplicate_name"}` -> 201; 409
+    `chama_not_found`; 409 `duplicate_name` (same name_key as an ACTIVE
+    member unless allowed); 422 `member_limit` (1000 incl. archived).
+  - `PATCH /api/members/{id} {"name"?,"archived"?,"allow_duplicate_name"?}`
+    -> 200; archiving keeps an existing archived_at; rename dup-check
+    excludes self; 404 `member_not_found`; 400 `invalid_id`.
+  - `PUT /api/payments/{trans_id}/link {"member_id": int|null}` -> 200
+    `{"trans_id","member_id","match":"linked"|"excluded"}`; 409
+    `chama_not_found`; 422 `invalid_member`; 404 `payment_not_found`.
+    `DELETE` same path -> 204 whether or not a link existed.
+  - 400 codes: `invalid_json`, `invalid_name`, `invalid_amount`
+    (non-integer, <= 0, > 1e10), `invalid_id` (also a bad member_id),
+    `invalid_trans_id`. 500 `internal` (logged; logs hold ids and counts,
+    never names).
+- Deploy order: apply `migrations/0002_members.sql` in Supabase BEFORE
+  deploying this server, otherwise `GET /api/payments` returns 500.
+- App (1.2.0, Build 4):
+  - `internal/client`: `Report` gains `UnmatchedTotalCents`,
+    `UnmatchedCount`, `ByMember []MemberTotal`; `Payment` gains
+    `MemberID *int64`, `MemberName`, `Match`. New `Chama`, `Member`,
+    `LinkResult`; `registry.go` methods `GetChama`, `PutChama` (always
+    sends `monthly_contribution_cents`, null when nil), `ListMembers`,
+    `CreateMember`, `UpdateMember`, `SetLink`, `ClearLink` share one
+    `do` helper (Bearer, JSON body, same size limits; 401 ->
+    `ErrUnauthorized`, other non-2xx -> `*APIError{Status, Code, Message}`;
+    `ErrChamaNotFound` matches code `chama_not_found` on 404/409;
+    trans_id path-escaped). Strict contract tests decode all four server
+    goldens and check they round-trip.
+  - `internal/ui`: `Backend` interface (Fetch + registry methods)
+    replaces `Fetcher`; `NewClientFetcher` returns `*client.Client`.
+    Tabs: Payments, Totals, Members, Settings.
+  - Payments: row detail `matchLabel · TransID` ("→ Name" auto, "✓ Name"
+    linked, "Unmatched", "Ambiguous: link manually", "Not a member"); a
+    filter "All payments" / "Needs attention" (ambiguous + unmatched);
+    the summary adds "· Unmatched KES X (n)". Tapping a payment opens a
+    member picker (shared names shown as "Name (#id)", plus "Not a
+    member", plus "Use automatic matching" for linked/excluded payments)
+    that calls SetLink/ClearLink and refreshes.
+  - Members: no chama -> "No chama set up yet" + "Set up chama" form
+    (name, monthly contribution in KES parsed by `parseKES` with the
+    server's amount rules, empty = none). With a chama: header "Name · KES
+    2,000.00 / month", Edit, Add member, Show archived, and per member
+    Rename / Archive / Unarchive. A `duplicate_name` rejection asks
+    "Another member is called X. Add anyway?" and retries with
+    `allow_duplicate_name`. Every change reloads members and payments; a
+    401 opens Settings; `chama_not_found` anywhere opens Members.
+  - Totals: "By member" (default when the report has `by_member`
+    entries; an "Unmatched" first row; "Expected KES … · Behind/Ahead KES
+    …" or "· Paid" when an expectation applies) or "By payer name".
+- Release order: apply 0002 in Supabase, deploy the server, then build
+  and publish APK 1.2.0 (an older server rejects the registry calls).
+
 ## Out of scope (v1)
 - pull-to-refresh
 - Android share intent
 - IP allowlist
 - reconciliation against the M-Pesa statement
-- a member registry
 - pagination

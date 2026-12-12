@@ -1,0 +1,39 @@
+{
+  "members": [
+    {
+      "id": 4,
+      "name": "Grace Akinyi",
+      "archived": false,
+      "archived_at": null,
+      "created_at": "2026-12-15T12:01:00+03:00"
+    },
+    {
+      "id": 5,
+      "name": "grace akinyi",
+      "archived": false,
+      "archived_at": null,
+      "created_at": "2026-12-15T12:01:00+03:00"
+    },
+    {
+      "id": 2,
+      "name": "Jane Wanjiru Kamau",
+      "archived": false,
+      "archived_at": null,
+      "created_at": "2026-12-15T12:01:00+03:00"
+    },
+    {
+      "id": 3,
+      "name": "Mary Achieng",
+      "archived": true,
+      "archived_at": "2026-12-10T03:00:00+03:00",
+      "created_at": "2026-12-15T12:01:00+03:00"
+    },
+    {
+      "id": 1,
+      "name": "peter Otieno",
+      "archived": false,
+      "archived_at": null,
+      "created_at": "2026-12-15T12:00:00+03:00"
+    }
+  ]
+}

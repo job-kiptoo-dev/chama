@@ -199,6 +199,70 @@ func TestLoadCLI(t *testing.T) {
 	}
 }
 
+func TestLoadReadChamaShortcode(t *testing.T) {
+	tests := []struct {
+		name     string
+		env      map[string]string
+		want     string
+		wantVars []string
+	}{
+		{name: "none set is not an error", env: map[string]string{}, want: ""},
+		{name: "shortcode", env: map[string]string{VarDarajaShortcode: " 600000 "}, want: "600000"},
+		{
+			name: "shortcode wins over list",
+			env:  map[string]string{VarDarajaShortcode: "600000", VarDarajaCallbackShortcodes: "174379,600000"},
+			want: "600000",
+		},
+		{name: "first of list", env: map[string]string{VarDarajaCallbackShortcodes: " 174379 , 600000"}, want: "174379"},
+		{name: "bad shortcode", env: map[string]string{VarDarajaShortcode: "60a000"}, wantVars: []string{VarDarajaShortcode}},
+		{
+			name:     "bad shortcode with good list",
+			env:      map[string]string{VarDarajaShortcode: "60a000", VarDarajaCallbackShortcodes: "174379"},
+			wantVars: []string{VarDarajaShortcode},
+		},
+		{name: "bad list", env: map[string]string{VarDarajaCallbackShortcodes: "174379,x"}, wantVars: []string{VarDarajaCallbackShortcodes}},
+		{name: "empty list item", env: map[string]string{VarDarajaCallbackShortcodes: "174379,,"}, wantVars: []string{VarDarajaCallbackShortcodes}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := map[string]string{VarDatabaseURL: testDBURL, VarAppAPIToken: testAPITok}
+			for k, v := range tt.env {
+				env[k] = v
+			}
+			cfg, err := LoadRead(mapLookup(env))
+			if got := errVars(t, err); !reflect.DeepEqual(got, tt.wantVars) {
+				t.Fatalf("error vars = %v, want %v (err=%v)", got, tt.wantVars, err)
+			}
+			if err != nil {
+				return
+			}
+			if cfg.ChamaShortcode != tt.want {
+				t.Errorf("ChamaShortcode = %q, want %q", cfg.ChamaShortcode, tt.want)
+			}
+		})
+	}
+}
+
+func TestLoadReadChamaShortcodeErrorsNeverContainValues(t *testing.T) {
+	envs := []map[string]string{
+		{VarDarajaShortcode: "l3akv4lue-shortcode"},
+		{VarDarajaCallbackShortcodes: "1,l3akv4lue-list"},
+	}
+	for _, extra := range envs {
+		env := map[string]string{VarDatabaseURL: testDBURL, VarAppAPIToken: testAPITok}
+		for k, v := range extra {
+			env[k] = v
+		}
+		_, err := LoadRead(mapLookup(env))
+		if err == nil {
+			t.Fatalf("expected error for %v", extra)
+		}
+		if strings.Contains(strings.ToLower(err.Error()), "l3akv4lue") {
+			t.Fatalf("error message leaks a value: %q", err.Error())
+		}
+	}
+}
+
 func TestNilLookupReportsAllMissing(t *testing.T) {
 	_, err := LoadRead(nil)
 	if got := errVars(t, err); !reflect.DeepEqual(got, []string{VarDatabaseURL, VarAppAPIToken}) {

@@ -48,10 +48,14 @@ type Callbacks struct {
 	AllowedShortcodes []string
 }
 
-// Read is the configuration for the read API.
+// Read is the configuration for the read API and the registry API.
 type Read struct {
 	DatabaseURL string
 	AppAPIToken string
+	// ChamaShortcode is the till short code recorded on the chama. It is ""
+	// when neither DARAJA_SHORTCODE nor DARAJA_CALLBACK_SHORTCODES is set;
+	// the registry API then refuses to set up the chama.
+	ChamaShortcode string
 }
 
 // CLI is the configuration for the darajactl CLI.
@@ -157,10 +161,33 @@ func LoadRead(lookup Lookup) (Read, error) {
 	if len(cfg.AppAPIToken) < MinAppAPITokenLen {
 		c.fail(VarAppAPIToken, "must be at least 32 characters")
 	}
+	cfg.ChamaShortcode = c.chamaShortcode()
 	if err := c.err(); err != nil {
 		return Read{}, err
 	}
 	return cfg, nil
+}
+
+// chamaShortcode returns DARAJA_SHORTCODE, else the first entry of
+// DARAJA_CALLBACK_SHORTCODES, else "" (not an error). A set but invalid
+// variable is an issue.
+func (c *collector) chamaShortcode() string {
+	if sc := c.get(VarDarajaShortcode); sc != "" {
+		if !digitsRe.MatchString(sc) {
+			c.fail(VarDarajaShortcode, "digits only")
+			return ""
+		}
+		return sc
+	}
+	if list := c.get(VarDarajaCallbackShortcodes); list != "" {
+		codes, ok := parseShortcodeList(list)
+		if !ok {
+			c.fail(VarDarajaCallbackShortcodes, "must be a comma-separated list of digit-only shortcodes")
+			return ""
+		}
+		return codes[0]
+	}
+	return ""
 }
 
 // LoadCLI loads configuration for darajactl.

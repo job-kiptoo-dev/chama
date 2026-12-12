@@ -15,12 +15,12 @@ import (
 
 const healthBody = `{"ok":true}`
 
-// StoreFactory opens a Store for a database URL. Errors must not include the
-// URL.
-type StoreFactory func(ctx context.Context, databaseURL string) (store.Store, error)
+// StoreFactory opens a Backend for a database URL. Errors must not include
+// the URL.
+type StoreFactory func(ctx context.Context, databaseURL string) (store.Backend, error)
 
 // PostgresStore is the production StoreFactory.
-func PostgresStore(ctx context.Context, databaseURL string) (store.Store, error) {
+func PostgresStore(ctx context.Context, databaseURL string) (store.Backend, error) {
 	return store.NewPostgres(ctx, databaseURL)
 }
 
@@ -36,7 +36,7 @@ type Deps struct {
 
 	storeOnce sync.Once
 	storeURL  string
-	st        store.Store
+	st        store.Backend
 	storeErr  error
 
 	cbOnce sync.Once
@@ -45,6 +45,7 @@ type Deps struct {
 
 	readOnce sync.Once
 	read     *Read
+	registry *Registry
 	readErr  error
 }
 
@@ -85,6 +86,64 @@ func (d *Deps) Validate(w http.ResponseWriter, r *http.Request) {
 
 // Payments serves GET /api/payments.
 func (d *Deps) Payments(w http.ResponseWriter, r *http.Request) {
+	if d.initRead(w) {
+		d.read.Payments(w, r)
+	}
+}
+
+// Chama serves GET /api/chama.
+func (d *Deps) Chama(w http.ResponseWriter, r *http.Request) {
+	if d.initRead(w) {
+		d.registry.Chama(w, r)
+	}
+}
+
+// PutChama serves PUT /api/chama.
+func (d *Deps) PutChama(w http.ResponseWriter, r *http.Request) {
+	if d.initRead(w) {
+		d.registry.PutChama(w, r)
+	}
+}
+
+// Members serves GET /api/members.
+func (d *Deps) Members(w http.ResponseWriter, r *http.Request) {
+	if d.initRead(w) {
+		d.registry.Members(w, r)
+	}
+}
+
+// CreateMember serves POST /api/members.
+func (d *Deps) CreateMember(w http.ResponseWriter, r *http.Request) {
+	if d.initRead(w) {
+		d.registry.CreateMember(w, r)
+	}
+}
+
+// UpdateMember serves PATCH /api/members/{id}.
+func (d *Deps) UpdateMember(w http.ResponseWriter, r *http.Request) {
+	if d.initRead(w) {
+		d.registry.UpdateMember(w, r)
+	}
+}
+
+// SetLink serves PUT /api/payments/{trans_id}/link.
+func (d *Deps) SetLink(w http.ResponseWriter, r *http.Request) {
+	if d.initRead(w) {
+		d.registry.SetLink(w, r)
+	}
+}
+
+// ClearLink serves DELETE /api/payments/{trans_id}/link.
+func (d *Deps) ClearLink(w http.ResponseWriter, r *http.Request) {
+	if d.initRead(w) {
+		d.registry.ClearLink(w, r)
+	}
+}
+
+// initRead builds the read and registry APIs once. Both use the read config
+// (APP_API_TOKEN) and the shared store. On failure it writes the generic
+// 500 and reports false.
+func (d *Deps) initRead(w http.ResponseWriter) bool {
 	d.readOnce.Do(func() {
 		cfg, err := config.LoadRead(d.lookup)
 		if err != nil {
@@ -96,14 +155,15 @@ func (d *Deps) Payments(w http.ResponseWriter, r *http.Request) {
 			d.readErr = err
 			return
 		}
-		d.read = NewRead(st, cfg.AppAPIToken, nil, d.log)
+		d.read = NewRead(st, st, cfg.AppAPIToken, nil, d.log)
+		d.registry = NewRegistry(st, cfg.AppAPIToken, cfg.ChamaShortcode, nil, d.log)
 	})
 	if d.readErr != nil {
 		d.logInitError("read api", d.readErr)
 		writeJSON(w, d.log, http.StatusInternalServerError, readInternalBody)
-		return
+		return false
 	}
-	d.read.Payments(w, r)
+	return true
 }
 
 func (d *Deps) callbacks(w http.ResponseWriter) (*Callbacks, bool) {
@@ -129,8 +189,9 @@ func (d *Deps) callbacks(w http.ResponseWriter) (*Callbacks, bool) {
 }
 
 // store opens the shared store once. Both handler groups read the same
-// DATABASE_URL, so one store serves both.
-func (d *Deps) store(databaseURL string) (store.Store, error) {
+// DATABASE_URL, so one store serves both; the callbacks only see it as a
+// store.Store.
+func (d *Deps) store(databaseURL string) (store.Backend, error) {
 	d.storeOnce.Do(func() {
 		d.storeURL = databaseURL
 		if d.newStore == nil {

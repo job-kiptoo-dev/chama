@@ -1,7 +1,9 @@
-// Package client talks to the Chama read API (GET /api/payments).
+// Package client talks to the Chama API: the read API (GET /api/payments)
+// and the chama/member registry API (registry.go).
 //
 // The DTOs here are copies of the server's pkg/httpapi contract; the
-// contract test decodes the server's golden file to keep them in sync.
+// contract tests decode the server's golden files strictly to keep them in
+// sync.
 package client
 
 import (
@@ -73,6 +75,23 @@ type Report struct {
 	Count      int          `json:"count"`
 	ByPayer    []PayerTotal `json:"by_payer"`
 	Payments   []Payment    `json:"payments"`
+	// UnmatchedTotalCents and UnmatchedCount cover payments that are
+	// ambiguous or match no member; excluded payments are in neither.
+	UnmatchedTotalCents int64         `json:"unmatched_total_cents"`
+	UnmatchedCount      int           `json:"unmatched_count"`
+	ByMember            []MemberTotal `json:"by_member"`
+}
+
+// MemberTotal is one entry of Report.ByMember. ExpectedCents and
+// BalanceCents are nil when no monthly expectation applies.
+type MemberTotal struct {
+	MemberID      int64  `json:"member_id"`
+	Name          string `json:"name"`
+	Archived      bool   `json:"archived"`
+	TotalCents    int64  `json:"total_cents"`
+	Count         int    `json:"count"`
+	ExpectedCents *int64 `json:"expected_cents"`
+	BalanceCents  *int64 `json:"balance_cents"`
 }
 
 // PayerTotal is one entry of Report.ByPayer.
@@ -82,14 +101,27 @@ type PayerTotal struct {
 	Count      int    `json:"count"`
 }
 
+// Match statuses of Payment.Match.
+const (
+	MatchLinked    = "linked"
+	MatchAuto      = "auto"
+	MatchAmbiguous = "ambiguous"
+	MatchUnmatched = "unmatched"
+	MatchExcluded  = "excluded"
+)
+
 // Payment is one entry of Report.Payments. TransTime keeps the server's
-// EAT offset.
+// EAT offset. MemberID and MemberName are set only when Match is
+// MatchLinked or MatchAuto.
 type Payment struct {
 	TransID     string    `json:"trans_id"`
 	Name        string    `json:"name"`
 	AmountCents int64     `json:"amount_cents"`
 	TransTime   time.Time `json:"trans_time"`
 	ShortCode   string    `json:"short_code"`
+	MemberID    *int64    `json:"member_id"`
+	MemberName  string    `json:"member_name"`
+	Match       string    `json:"match"`
 }
 
 // Client fetches reports. Build it with NewClient so BaseURL is validated.

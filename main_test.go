@@ -30,7 +30,11 @@ func TestEmbeddedLandingPage(t *testing.T) {
 		t.Fatalf("staticFS: %v", err)
 	}
 	noop := func(http.ResponseWriter, *http.Request) {}
-	h := server.Handlers{Confirm: noop, Validate: noop, Payments: noop, Health: noop}
+	h := server.Handlers{
+		Confirm: noop, Validate: noop, Payments: noop, Health: noop,
+		Chama: noop, PutChama: noop, Members: noop, CreateMember: noop,
+		UpdateMember: noop, SetLink: noop, ClearLink: noop,
+	}
 	mux := server.NewMux(h, static)
 
 	rec := httptest.NewRecorder()

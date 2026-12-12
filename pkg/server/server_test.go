@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,8 @@ import (
 	"testing"
 	"testing/fstest"
 	"time"
+
+	"chama/pkg/httpapi"
 )
 
 const (
@@ -27,12 +30,33 @@ func recordingHandler(name string) http.HandlerFunc {
 	}
 }
 
+// pathHandler records its name and the given path values.
+func pathHandler(name string, keys ...string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		out := name
+		for _, k := range keys {
+			out += " " + k + "=" + r.PathValue(k)
+		}
+		if _, err := io.WriteString(w, out); err != nil {
+			panic(err)
+		}
+	}
+}
+
 func testHandlers() Handlers {
 	return Handlers{
 		Confirm:  recordingHandler("confirm"),
 		Validate: recordingHandler("validate"),
 		Payments: recordingHandler("payments"),
 		Health:   recordingHandler("health"),
+
+		Chama:        pathHandler("chama"),
+		PutChama:     pathHandler("put-chama"),
+		Members:      pathHandler("members"),
+		CreateMember: pathHandler("create-member"),
+		UpdateMember: pathHandler("update-member", "id"),
+		SetLink:      pathHandler("set-link", "trans_id"),
+		ClearLink:    pathHandler("clear-link", "trans_id"),
 	}
 }
 
@@ -60,6 +84,21 @@ func TestNewMux(t *testing.T) {
 		{http.MethodGet, "/hooks/c2b/abc123/confirmation", 404, ""}, // falls through to static files
 		{http.MethodGet, "/api/payments?month=2026-12", 200, "payments token="},
 		{http.MethodGet, "/api/health", 200, "health token="},
+		{http.MethodGet, "/api/chama", 200, "chama"},
+		{http.MethodPut, "/api/chama", 200, "put-chama"},
+		{http.MethodPost, "/api/chama", 405, ""},
+		{http.MethodDelete, "/api/chama", 405, ""},
+		{http.MethodGet, "/api/members?include_archived=true", 200, "members"},
+		{http.MethodPost, "/api/members", 200, "create-member"},
+		{http.MethodPut, "/api/members", 405, ""},
+		{http.MethodPatch, "/api/members/42", 200, "update-member id=42"},
+		{http.MethodPut, "/api/members/42", 405, ""},
+		{http.MethodPatch, "/api/members/42/x", 405, ""}, // GET / catch-all matches the path
+		{http.MethodPut, "/api/payments/RKTQDM7W6S/link", 200, "set-link trans_id=RKTQDM7W6S"},
+		{http.MethodDelete, "/api/payments/RKTQDM7W6S/link", 200, "clear-link trans_id=RKTQDM7W6S"},
+		{http.MethodGet, "/api/payments/RKTQDM7W6S/link", 404, ""}, // static files, never SetLink
+		{http.MethodPost, "/api/payments/RKTQDM7W6S/link", 405, ""},
+		{http.MethodPost, "/api/payments", 405, ""},
 		{http.MethodHead, "/api/health", 200, ""},
 		{http.MethodGet, "/", 200, testIndex},
 		{http.MethodPost, "/", 405, ""},
@@ -330,5 +369,36 @@ func TestServeDrainsInFlightRequest(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Serve did not return after cancel")
+	}
+}
+
+// TestFromDepsRegistryRoutes checks every new route reaches Deps: without
+// configuration each answers the read API's generic 500.
+func TestFromDepsRegistryRoutes(t *testing.T) {
+	d := httpapi.NewDeps(func(string) string { return "" }, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	h := FromDeps(d)
+	for name, f := range map[string]http.HandlerFunc{
+		"Chama": h.Chama, "PutChama": h.PutChama, "Members": h.Members, "CreateMember": h.CreateMember,
+		"UpdateMember": h.UpdateMember, "SetLink": h.SetLink, "ClearLink": h.ClearLink,
+	} {
+		if f == nil {
+			t.Errorf("FromDeps left %s nil", name)
+		}
+	}
+	mux := NewMux(h, testFS(false))
+	for _, rt := range []struct{ method, target string }{
+		{http.MethodGet, "/api/chama"},
+		{http.MethodPut, "/api/chama"},
+		{http.MethodGet, "/api/members"},
+		{http.MethodPost, "/api/members"},
+		{http.MethodPatch, "/api/members/1"},
+		{http.MethodPut, "/api/payments/RKTQDM7W6S/link"},
+		{http.MethodDelete, "/api/payments/RKTQDM7W6S/link"},
+	} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(rt.method, rt.target, strings.NewReader("{}")))
+		if rec.Code != http.StatusInternalServerError || rec.Body.String() != `{"error":"internal error"}` {
+			t.Errorf("%s %s = %d %q, want generic 500", rt.method, rt.target, rec.Code, rec.Body.String())
+		}
 	}
 }

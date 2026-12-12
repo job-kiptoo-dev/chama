@@ -1,0 +1,178 @@
+{
+  "from": "2026-12-01",
+  "to": "2026-12-31",
+  "total_cents": 765000,
+  "count": 8,
+  "by_payer": [
+    {
+      "name": "John Doe",
+      "total_cents": 350000,
+      "count": 2
+    },
+    {
+      "name": "Mary Achieng",
+      "total_cents": 170000,
+      "count": 2
+    },
+    {
+      "name": "Jane Kamau",
+      "total_cents": 100000,
+      "count": 1
+    },
+    {
+      "name": "Jane Wanjiru Kamau",
+      "total_cents": 70000,
+      "count": 1
+    },
+    {
+      "name": "Grace Akinyi",
+      "total_cents": 50000,
+      "count": 1
+    },
+    {
+      "name": "Unknown",
+      "total_cents": 25000,
+      "count": 1
+    }
+  ],
+  "payments": [
+    {
+      "trans_id": "RKTQDM8A08",
+      "name": "Mary Achieng",
+      "amount_cents": 90000,
+      "trans_time": "2026-12-11T15:00:00+03:00",
+      "short_code": "600000",
+      "member_id": null,
+      "member_name": "",
+      "match": "unmatched"
+    },
+    {
+      "trans_id": "RKTQDM8A07",
+      "name": "Mary Achieng",
+      "amount_cents": 80000,
+      "trans_time": "2026-12-09T14:00:00+03:00",
+      "short_code": "600000",
+      "member_id": 4,
+      "member_name": "Mary Achieng",
+      "match": "auto"
+    },
+    {
+      "trans_id": "RKTQDM8A06",
+      "name": "Jane Wanjiru Kamau",
+      "amount_cents": 70000,
+      "trans_time": "2026-12-06T13:00:00+03:00",
+      "short_code": "600000",
+      "member_id": null,
+      "member_name": "",
+      "match": "excluded"
+    },
+    {
+      "trans_id": "RKTQDM8A05",
+      "name": "John Doe",
+      "amount_cents": 200000,
+      "trans_time": "2026-12-05T12:00:00+03:00",
+      "short_code": "600000",
+      "member_id": 3,
+      "member_name": "Peter Otieno",
+      "match": "linked"
+    },
+    {
+      "trans_id": "RKTQDM8A04",
+      "name": "Unknown",
+      "amount_cents": 25000,
+      "trans_time": "2026-12-04T11:00:00+03:00",
+      "short_code": "600000",
+      "member_id": null,
+      "member_name": "",
+      "match": "unmatched"
+    },
+    {
+      "trans_id": "RKTQDM8A03",
+      "name": "Grace Akinyi",
+      "amount_cents": 50000,
+      "trans_time": "2026-12-03T10:00:00+03:00",
+      "short_code": "600000",
+      "member_id": null,
+      "member_name": "",
+      "match": "ambiguous"
+    },
+    {
+      "trans_id": "RKTQDM8A02",
+      "name": "John Doe",
+      "amount_cents": 150000,
+      "trans_time": "2026-12-02T09:00:00+03:00",
+      "short_code": "600000",
+      "member_id": 2,
+      "member_name": "John Doe",
+      "match": "auto"
+    },
+    {
+      "trans_id": "RKTQDM8A01",
+      "name": "Jane Kamau",
+      "amount_cents": 100000,
+      "trans_time": "2026-12-01T08:00:00+03:00",
+      "short_code": "600000",
+      "member_id": 1,
+      "member_name": "Jane Wanjiru Kamau",
+      "match": "auto"
+    }
+  ],
+  "unmatched_total_cents": 165000,
+  "unmatched_count": 3,
+  "by_member": [
+    {
+      "member_id": 5,
+      "name": "Grace Akinyi",
+      "archived": false,
+      "total_cents": 0,
+      "count": 0,
+      "expected_cents": 200000,
+      "balance_cents": -200000
+    },
+    {
+      "member_id": 6,
+      "name": "Grace Akinyi",
+      "archived": false,
+      "total_cents": 0,
+      "count": 0,
+      "expected_cents": 200000,
+      "balance_cents": -200000
+    },
+    {
+      "member_id": 1,
+      "name": "Jane Wanjiru Kamau",
+      "archived": false,
+      "total_cents": 100000,
+      "count": 1,
+      "expected_cents": 200000,
+      "balance_cents": -100000
+    },
+    {
+      "member_id": 2,
+      "name": "John Doe",
+      "archived": false,
+      "total_cents": 150000,
+      "count": 1,
+      "expected_cents": 200000,
+      "balance_cents": -50000
+    },
+    {
+      "member_id": 4,
+      "name": "Mary Achieng",
+      "archived": true,
+      "total_cents": 80000,
+      "count": 1,
+      "expected_cents": null,
+      "balance_cents": null
+    },
+    {
+      "member_id": 3,
+      "name": "Peter Otieno",
+      "archived": false,
+      "total_cents": 200000,
+      "count": 1,
+      "expected_cents": 200000,
+      "balance_cents": 0
+    }
+  ]
+}

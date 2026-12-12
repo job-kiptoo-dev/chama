@@ -41,7 +41,7 @@ type depsEnv struct {
 func newDepsEnv(env map[string]string) *depsEnv {
 	e := &depsEnv{st: store.NewFake(), logs: &bytes.Buffer{}}
 	logger := slog.New(slog.NewTextHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	factory := func(_ context.Context, url string) (store.Store, error) {
+	factory := func(_ context.Context, url string) (store.Backend, error) {
 		e.mu.Lock()
 		defer e.mu.Unlock()
 		e.opens++
@@ -195,4 +195,102 @@ func TestDefaultDeps(t *testing.T) {
 	if Default() == nil || Default() != Default() {
 		t.Fatal("Default must return a stable non-nil Deps")
 	}
+}
+
+// depsRegistryMux routes the registry endpoints to d, like pkg/server.
+func depsRegistryMux(d *Deps) *http.ServeMux {
+	m := http.NewServeMux()
+	m.HandleFunc("GET /api/payments", d.Payments)
+	m.HandleFunc("GET /api/chama", d.Chama)
+	m.HandleFunc("PUT /api/chama", d.PutChama)
+	m.HandleFunc("GET /api/members", d.Members)
+	m.HandleFunc("POST /api/members", d.CreateMember)
+	m.HandleFunc("PATCH /api/members/{id}", d.UpdateMember)
+	m.HandleFunc("PUT /api/payments/{trans_id}/link", d.SetLink)
+	m.HandleFunc("DELETE /api/payments/{trans_id}/link", d.ClearLink)
+	return m
+}
+
+func TestDepsRegistry(t *testing.T) {
+	e := newDepsEnv(fullEnv())
+	mux := depsRegistryMux(e.deps)
+	valid := fixture(t, "valid_v2.json")
+	rec := httptest.NewRecorder()
+	e.deps.Confirm(rec, httptest.NewRequest(http.MethodPost, "/api/c2b_confirm?token="+testPathToken, bytes.NewReader(valid)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("confirm: %d", rec.Code)
+	}
+
+	steps := []struct {
+		method, target, body string
+		wantStatus           int
+	}{
+		{http.MethodGet, "/api/chama", "", http.StatusNotFound},
+		{http.MethodPut, "/api/chama", `{"name":"Chama","monthly_contribution_cents":100000}`, http.StatusCreated},
+		{http.MethodGet, "/api/chama", "", http.StatusOK},
+		{http.MethodPost, "/api/members", `{"name":"John Doe"}`, http.StatusCreated},
+		{http.MethodGet, "/api/members", "", http.StatusOK},
+		{http.MethodPatch, "/api/members/1", `{"name":"John Kamau Doe"}`, http.StatusOK},
+		{http.MethodPut, "/api/payments/RKTQDM7W6S/link", `{"member_id":1}`, http.StatusOK},
+		{http.MethodGet, "/api/payments?month=2026-12", "", http.StatusOK},
+		{http.MethodDelete, "/api/payments/RKTQDM7W6S/link", "", http.StatusNoContent},
+	}
+	for _, s := range steps {
+		req := httptest.NewRequest(s.method, s.target, strings.NewReader(s.body))
+		req.Header.Set("Authorization", "Bearer "+testAppToken)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != s.wantStatus {
+			t.Fatalf("%s %s = %d %s, want %d", s.method, s.target, rec.Code, rec.Body.String(), s.wantStatus)
+		}
+	}
+	ch, err := e.st.GetChama(context.Background())
+	if err != nil || ch.ShortCode != "600000" {
+		t.Errorf("chama short code from DARAJA_SHORTCODE: %+v, %v", ch, err)
+	}
+	if e.opens != 1 {
+		t.Errorf("store opened %d times, want 1", e.opens)
+	}
+}
+
+func TestDepsRegistryInitErrors(t *testing.T) {
+	env := fullEnv()
+	delete(env, "APP_API_TOKEN")
+	e := newDepsEnv(env)
+	mux := depsRegistryMux(e.deps)
+	targets := []struct{ method, target string }{
+		{http.MethodGet, "/api/chama"},
+		{http.MethodPut, "/api/chama"},
+		{http.MethodGet, "/api/members"},
+		{http.MethodPost, "/api/members"},
+		{http.MethodPatch, "/api/members/1"},
+		{http.MethodPut, "/api/payments/RKTQDM7W6S/link"},
+		{http.MethodDelete, "/api/payments/RKTQDM7W6S/link"},
+	}
+	for _, tt := range targets {
+		req := httptest.NewRequest(tt.method, tt.target, strings.NewReader(`{}`))
+		req.Header.Set("Authorization", "Bearer "+testAppToken)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusInternalServerError || rec.Body.String() != readInternalBody {
+			t.Errorf("%s %s = %d %q, want generic 500", tt.method, tt.target, rec.Code, rec.Body.String())
+		}
+	}
+	if !strings.Contains(e.logs.String(), "APP_API_TOKEN") {
+		t.Errorf("logs %q do not name APP_API_TOKEN", e.logs.String())
+	}
+	if e.opens != 0 {
+		t.Errorf("store opened %d times despite invalid config", e.opens)
+	}
+}
+
+func TestDepsRegistryNoShortcode(t *testing.T) {
+	env := fullEnv()
+	delete(env, "DARAJA_SHORTCODE")
+	e := newDepsEnv(env)
+	req := httptest.NewRequest(http.MethodPut, "/api/chama", strings.NewReader(`{"name":"Chama","monthly_contribution_cents":null}`))
+	req.Header.Set("Authorization", "Bearer "+testAppToken)
+	rec := httptest.NewRecorder()
+	depsRegistryMux(e.deps).ServeHTTP(rec, req)
+	assertErrorCode(t, rec, http.StatusServiceUnavailable, codeNotConfigured)
 }

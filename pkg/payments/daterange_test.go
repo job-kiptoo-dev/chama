@@ -81,3 +81,39 @@ func TestParseRange(t *testing.T) {
 		})
 	}
 }
+
+func TestRangeIsCalendarMonth(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, EAT)
+	eat := func(y int, m time.Month, d int) time.Time { return time.Date(y, m, d, 0, 0, 0, 0, EAT) }
+	tests := []struct {
+		name string
+		rng  Range
+		want bool
+	}{
+		{name: "month range", rng: MonthRange(now), want: true},
+		{name: "leap february", rng: Range{Start: eat(2028, 2, 1), End: eat(2028, 3, 1)}, want: true},
+		{name: "same instant in UTC", rng: Range{Start: eat(2026, 12, 1).UTC(), End: eat(2027, 1, 1).UTC()}, want: true},
+		{name: "from/to covering a month", rng: mustRange(t, "2026-12-01", "2026-12-31"), want: true},
+		{name: "short by a day", rng: mustRange(t, "2026-12-01", "2026-12-30"), want: false},
+		{name: "not starting on the 1st", rng: mustRange(t, "2026-12-02", "2027-01-01"), want: false},
+		{name: "two months", rng: mustRange(t, "2026-11-01", "2026-12-31"), want: false},
+		{name: "UTC midnight is not EAT midnight", rng: Range{Start: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), End: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)}, want: false},
+		{name: "zero", rng: Range{}, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.rng.IsCalendarMonth(); got != tt.want {
+				t.Errorf("IsCalendarMonth() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func mustRange(t *testing.T, from, to string) Range {
+	t.Helper()
+	r, err := ParseRange(from, to, "", time.Time{})
+	if err != nil {
+		t.Fatalf("ParseRange(%s, %s): %v", from, to, err)
+	}
+	return r
+}

@@ -6,17 +6,29 @@ import (
 	"sync"
 	"time"
 
+	"chama/pkg/members"
 	"chama/pkg/payments"
 )
 
-// Fake is an in-memory Store with the same semantics as Postgres. It is safe
-// for concurrent use. Set InsertErr or ListErr to simulate failures.
+// Fake is an in-memory Backend with the same semantics as Postgres,
+// including the foreign keys between payments, members and links. It is
+// safe for concurrent use. Set InsertErr, ListErr or RegistryErr (every
+// Registry method) to simulate failures, and Now to fix the timestamps it
+// records (default time.Now). Set fields before first use.
 type Fake struct {
 	mu   sync.Mutex
 	rows map[string]fakeRow
 
-	InsertErr error
-	ListErr   error
+	chama        *members.Chama
+	members      []members.Member // ordered by ID
+	links        map[string]*int64
+	nextChamaID  int64
+	nextMemberID int64
+
+	InsertErr   error
+	ListErr     error
+	RegistryErr error
+	Now         func() time.Time
 }
 
 type fakeRow struct {
@@ -24,7 +36,7 @@ type fakeRow struct {
 	raw []byte
 }
 
-var _ Store = (*Fake)(nil)
+var _ Backend = (*Fake)(nil)
 
 // NewFake returns an empty Fake.
 func NewFake() *Fake {

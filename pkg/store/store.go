@@ -1,4 +1,5 @@
-// Package store persists payments. Store has a Postgres implementation and
+// Package store persists payments (Store) and the chama, its members and
+// manual payment links (Registry). Both have a Postgres implementation and
 // an in-memory Fake with the same semantics for tests.
 package store
 
