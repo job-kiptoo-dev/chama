@@ -258,6 +258,42 @@ func TestSaveSettingsPersistsAndFetches(t *testing.T) {
 	}
 }
 
+func TestSaveWithPrefilledDefaultServer(t *testing.T) {
+	f := &fakeFetcher{report: sampleReport()}
+	tr, a, _ := setup(t, false, f)
+	if tr.baseURLEntry.Text != DefaultBaseURL {
+		t.Fatalf("base URL entry = %q, want %q", tr.baseURLEntry.Text, DefaultBaseURL)
+	}
+
+	tr.tokenEntry.SetText(testToken)
+	tr.saveSettings()
+
+	if got := a.Preferences().String(prefBaseURL); got != DefaultBaseURL {
+		t.Errorf("saved base URL = %q, want %q", got, DefaultBaseURL)
+	}
+	if len(f.calls()) != 1 {
+		t.Errorf("fetch calls = %d, want 1", len(f.calls()))
+	}
+	if tr.tabs.Selected() != tr.paymentsTab {
+		t.Errorf("selected tab = %s, want Payments", tr.tabs.Selected().Text)
+	}
+}
+
+func TestLegacyPlaceholderIsUnconfigured(t *testing.T) {
+	f := &fakeFetcher{report: sampleReport()}
+	tr, a, factoryCalls := setup(t, false, f)
+	a.Preferences().SetString(prefBaseURL, legacyPlaceholderBaseURL)
+	a.Preferences().SetString(prefToken, testToken)
+	tr.Start()
+
+	if tr.tabs.Selected() != tr.settingsTab {
+		t.Errorf("selected tab = %s, want Settings", tr.tabs.Selected().Text)
+	}
+	if len(*factoryCalls) != 0 || len(f.calls()) != 0 {
+		t.Errorf("factory calls = %v, fetch calls = %d, want none", *factoryCalls, len(f.calls()))
+	}
+}
+
 func TestSaveSettingsRejectsInvalid(t *testing.T) {
 	f := &fakeFetcher{}
 	tr, a, _ := setup(t, false, f)

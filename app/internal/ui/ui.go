@@ -24,8 +24,7 @@ import (
 )
 
 // DefaultBaseURL pre-fills the server address on first run.
-// TODO: replace with the real Vercel deployment domain before release.
-const DefaultBaseURL = "https://YOUR-VERCEL-DOMAIN.vercel.app"
+const DefaultBaseURL = "https://chama-alpha.vercel.app"
 
 // Preference keys. The token is stored in the app's private preferences.
 const (
@@ -207,11 +206,10 @@ func (t *Treasurer) fetcherFromPrefs() (Fetcher, error) {
 }
 
 func (t *Treasurer) fetcherFor(baseURL, token string) (Fetcher, error) {
-	baseURL, token = strings.TrimSpace(baseURL), strings.TrimSpace(token)
-	if baseURL == "" || baseURL == DefaultBaseURL || token == "" {
+	if !settingsConfigured(baseURL, token) {
 		return nil, errNotConfigured
 	}
-	return t.opts.NewFetcher(baseURL, token)
+	return t.opts.NewFetcher(strings.TrimSpace(baseURL), strings.TrimSpace(token))
 }
 
 func (t *Treasurer) currentPeriod() period.Period {

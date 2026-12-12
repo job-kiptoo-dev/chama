@@ -85,14 +85,16 @@ pkg/server (server.go: NewMux, APK handler, ListenAddr, Serve)
 pkg/config  pkg/payments  pkg/daraja (callback.go, client.go, testdata/)
 pkg/store (store.go interface, postgres.go, fake.go, postgres_integration_test.go)
 pkg/httpapi (callbacks.go, read.go, auth.go, deps.go, testdata/payments_response.golden.json)
-cmd/darajactl  cmd/devserver
+cmd/darajactl  cmd/devserver  cmd/apkmanifest (main.go, manifest.go, apk.go, testdata/)
+scripts/create-release-keystore.sh  scripts/build-apk.sh
 migrations/0001_create_payments.sql
 public/index.html  public/chama.apk   (APK committed to git; both embedded via //go:embed public)
 app/ go.mod FyneApp.toml Icon.png main.go internal/{client,csvexport,period,money,ui}
 ```
-`.gitignore`: `.env*` except `!.env.example`, `*.keystore`. `public/chama.apk`
+`.gitignore`: `.env*` except `!.env.example`, `*.keystore`, `*.jks`,
+`app/*.apk`, `app/*.aab`. `public/chama.apk`
 is committed (about 30 MB per new version; consider GitHub Releases later).
-`.vercelignore`: `app/`, `api/`, `cmd/`, `migrations/`, `docs/`, `.env*`
+`.vercelignore`: `app/`, `api/`, `cmd/`, `migrations/`, `docs/`, `scripts/`, `.env*`
 (except `!.env.example`), `*.keystore`, `*.jks`. It must not exclude
 `main.go`, `go.mod`, `go.sum`, `pkg/` or `public/`.
 
@@ -238,7 +240,8 @@ is committed (about 30 MB per new version; consider GitHub Releases later).
   - a note that a treasurer token is needed
 
 ### T13–T16 Fyne app (`app/`)
-- **FyneApp.toml:** ID `ke.chama.treasurer`, Name `Chama`, Version `1.0.0`.
+- **FyneApp.toml:** ID `ke.chama.treasurer`, Name `Chama`, Version `1.1.0`
+  (Build 3; was 1.0.0 before T19).
 - **`internal/client`:** `Fetch(ctx, from, to)` returns a `Report`.
   - Errors: `ErrUnauthorized` (401), `ErrRangeTooLarge` (422).
   - The base URL must be https, except localhost/127.0.0.1.
@@ -253,8 +256,9 @@ is committed (about 30 MB per new version; consider GitHub Releases later).
     `= + - @`.
   - Filename `chama-payments-<from>_<to>.csv`.
 - **`internal/ui`:**
-  - Settings: base URL, a password entry for the token stored in
-    Preferences, and a Test connection button.
+  - Settings: base URL (pre-filled with `DefaultBaseURL`, see T19), a
+    password entry for the token stored in Preferences, and a Test
+    connection button.
   - Payments tab: period selector, Refresh, Export, a total header and a
     list.
   - Totals tab.
@@ -264,7 +268,7 @@ is committed (about 30 MB per new version; consider GitHub Releases later).
     - A 401 sends the user to Settings.
     - Export uses `dialog.ShowFileSave`.
 
-### T17 Android build (orchestrator)
+### T17 Android build (orchestrator, superseded by T19)
 - Build with `fyne package -os android/arm64`.
 - Check that the INTERNET permission is present.
 - Copy the APK to `public/chama.apk` and record its sha256.
@@ -304,11 +308,64 @@ is committed (about 30 MB per new version; consider GitHub Releases later).
   it and the build embeds it via `//go:embed public`. Each new APK version
   grows the repository by about 30 MB; consider GitHub Releases later.
 
+### T19 APK release build (2026-12-12)
+- Why: the 1.0.0 APK targeted SDK 29, was debuggable, pointed at a
+  placeholder server and was signed with the gomobile debug key.
+- App: `DefaultBaseURL = "https://chama-alpha.vercel.app"`.
+  `settingsConfigured(baseURL, token)` (Fyne-free `internal/ui/settings.go`)
+  trims both; empty URL or token, or the 1.0.0 placeholder
+  `https://YOUR-VERCEL-DOMAIN.vercel.app` (case-insensitive, trailing `/`
+  ignored), is not configured. Saving with only a token keeps the
+  pre-filled default. FyneApp.toml Version 1.1.0, Build 3.
+- Post-build patch, `cmd/apkmanifest` (root module, stdlib only), because
+  fyne tools v1.7.5 cannot produce a release APK directly:
+  - `mobile/build.go:58-61,122-125`: `fyne package` targets SDK 29 (36 only
+    for `fyne release` distribution builds, which emit an `.aab`).
+  - The manifest template sets `android:debuggable="{{.Debug}}"`, true for
+    `fyne package` (`--release` only adds `-w` and `-trimpath`).
+  - `binres.go:247-248` rejects a hand-written `<uses-sdk>`.
+  - binres encodes targetSdkVersion as TYPE_INT_DEC (0x10) and debuggable
+    as TYPE_INT_BOOLEAN (0x12), fixed width, so both are patched in place.
+  - `commands/package.go:150-155` bumps Build in FyneApp.toml after each
+    package; the build script restores the file.
+  - `mobile/writer.go` stores every entry uncompressed and fyne signs v1
+    only, with the gomobile debug key.
+- `PatchManifest(axml, Want) ([]byte, Report, error)`: validates the file
+  header and every chunk bound, requires the resource map, and matches
+  attributes by resource ID. targetSdkVersion (0x01010270) exactly once,
+  type 0x10, set to 35. minSdkVersion (0x0101020c) exactly once, type 0x10,
+  must already be 21. debuggable (0x0101000f) at most once, type 0x12, set
+  to 0. Same length; idempotent; never panics on bad input.
+- `Rewrite(zip, out, manifest)`: drops `META-INF/`, writes the manifest
+  stored, copies other entries raw. Errors on duplicate names, not exactly
+  one `AndroidManifest.xml`, missing `classes.dex`, or a compressed
+  `resources.arsc`. The CLI writes `out.tmp`, then renames.
+- Target 35, not 36: targetSdk 36 turns on predictive back by default,
+  which the Fyne NativeActivity does not handle.
+- Release signing: `scripts/create-release-keystore.sh` creates, once,
+  `~/.config/chama/release.keystore` (PKCS12, RSA 4096, alias `chama`,
+  validity 10000 days) and a random password file. The directory is 700
+  and the files 600; `CHAMA_KEY_DIR` overrides the location. It never
+  overwrites a key and never prints the password. Back up both files
+  offline; never commit them.
+- `scripts/build-apk.sh`: preflight (tools, android-35 platform, key file
+  modes, fyne v1.7.5), app gofmt/vet/test and `cmd/apkmanifest` tests,
+  `fyne package --os android/arm64 --release`, patch, `zipalign -p 4`,
+  `apksigner` with v4 off. It verifies badging (package, versionCode,
+  versionName, sdk 21, target 35, INTERNET, not debuggable), v2 signature,
+  no gomobile signer, signer SHA-256 equal to the keystore's, and a 16 KB
+  alignment check: every `LOAD` segment of `lib/arm64-v8a/*.so` must have
+  Align >= 0x4000. Then it copies the APK to `public/chama.apk`.
+  apksigner gets `--ks-pass file:` only: it reads both passwords from one
+  file line by line, so `--key-pass` with the same file fails.
+- Upgrading: 1.0.0 (debug key) cannot be updated in place by 1.1.0
+  (release key). Users uninstall 1.0.0 first and re-enter their token; the
+  landing page says so and shows the signing certificate SHA-256.
+
 ## Out of scope (v1)
 - pull-to-refresh
 - Android share intent
 - IP allowlist
 - reconciliation against the M-Pesa statement
 - a member registry
-- release signing
 - pagination

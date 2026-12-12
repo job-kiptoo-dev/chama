@@ -21,6 +21,10 @@ See `docs/SPEC.md` for the full specification.
 - `cmd/devserver` – local HTTP server with the same routes, serving
   `./public` from disk on `$PORT` (default 8080).
 - `cmd/darajactl` – CLI to register callback URLs and simulate sandbox payments.
+- `cmd/apkmanifest` – release-build helper that patches the APK's binary
+  `AndroidManifest.xml` (stdlib only, see "Release build").
+- `scripts/` – `create-release-keystore.sh` and `build-apk.sh` for the
+  Android release build (excluded from Vercel uploads).
 - `public/` – static landing page and the release `chama.apk` (committed to
   git), both embedded into the root server binary via `//go:embed public`.
 - `migrations/` – SQL migrations (apply manually in Supabase).
@@ -99,9 +103,11 @@ The treasurer app is a separate Go module in `app/` (module `chama/app`,
 built with Fyne). It does not import the server module; its DTOs are copies
 checked against `pkg/httpapi/testdata/payments_response.golden.json`.
 
-Before a release, set `DefaultBaseURL` in `app/internal/ui/ui.go` to the
-deployment's https URL. The treasurer enters the `APP_API_TOKEN` value in
-the app's Settings tab; it is stored only in the app's preferences.
+The server address defaults to `https://chama-alpha.vercel.app`
+(`DefaultBaseURL` in `app/internal/ui/ui.go`) and is pre-filled on first
+run. The treasurer enters the `APP_API_TOKEN` value in the app's Settings
+tab; it is stored only in the app's preferences. The 1.0.0 placeholder
+address (`https://YOUR-VERCEL-DOMAIN.vercel.app`) counts as not configured.
 
 Desktop run (needs cgo plus X11/OpenGL dev libraries):
 
@@ -115,17 +121,55 @@ Checks:
 cd app && gofmt -l . && go vet ./... && go test ./...
 ```
 
-Android build (needs the `fyne` CLI, `go install fyne.io/tools/cmd/fyne@latest`,
-and the Android NDK):
+### Release build
+
+Needs the `fyne` CLI v1.7.5 (`go install fyne.io/tools/cmd/fyne@v1.7.5`),
+the Android SDK with `build-tools/35.0.0` and `platforms/android-35`, NDK
+`30.0.16248370`, and a JDK (`keytool`). Paths default to `~/Android/Sdk`
+and `~/go/bin/fyne`; override with `ANDROID_HOME`, `ANDROID_NDK_HOME` and
+`FYNE`.
+
+Once, create the release signing key:
 
 ```sh
-cd app
-export ANDROID_NDK_HOME=/path/to/android-ndk
-fyne package -os android/arm64
+scripts/create-release-keystore.sh
 ```
 
-Copy the resulting `Chama.apk` to `public/chama.apk` and record its
-`sha256sum` (see below).
+It writes `~/.config/chama/release.keystore` and
+`~/.config/chama/release.keystore.pass` (directory 700, files 600; override
+the directory with `CHAMA_KEY_DIR`) and prints the certificate SHA-256. It
+refuses to overwrite an existing key. Back up both files offline right away:
+without them no update can be signed and every user would have to uninstall
+and reinstall. Never commit them (`*.keystore` and `*.jks` are gitignored).
+
+Each release, bump `Version` and `Build` in `app/FyneApp.toml`, then:
+
+```sh
+scripts/build-apk.sh
+```
+
+The script checks the tools, key file permissions and fyne version, runs the
+app checks and the `cmd/apkmanifest` tests, then runs `fyne package`,
+patches the manifest, runs `zipalign` and signs with `apksigner` (v1, v2,
+v3). It fails unless `aapt dump badging` shows the expected package,
+version code and name, `minSdkVersion` 21, `targetSdkVersion` 35, the
+INTERNET permission and no `application-debuggable`; `apksigner verify`
+passes with v2, the signer is not the gomobile debug key and its SHA-256
+matches the keystore; and every `LOAD` segment of the native library is
+aligned to at least 16 KB. It copies the result to `public/chama.apk` and
+prints its sha256 and the certificate SHA-256. `fyne package` increments
+`Build` in `FyneApp.toml`; the script restores the file afterwards.
+
+Why the patch step: `fyne package` (tools v1.7.5) always writes
+`targetSdkVersion` 29 and `android:debuggable="true"`, and rejects a
+hand-written `<uses-sdk>`. `cmd/apkmanifest` changes those two fixed-width
+values in the binary manifest in place (target 35, debuggable false),
+checks `minSdkVersion` is 21, and drops the gomobile debug signature so the
+APK can be signed with the release key.
+
+Upgrading from 1.0.0: version 1.0.0 was signed with the gomobile debug key
+and 1.1.0 with the release key, so Android refuses to update over it.
+Treasurers must uninstall 1.0.0 first and enter their token again.
 
 ## Deploying to Vercel
 
@@ -145,9 +189,10 @@ is accepted by Vercel.
 4. Turn **Deployment Protection** (Vercel Authentication) off for the
    environment Daraja calls. Safaricom cannot log in to Vercel, so protected
    deployments answer its callbacks with 401 and payments are never stored.
-5. Copy the release APK to `public/chama.apk` and replace
-   `APK_SHA256_PLACEHOLDER` in `public/index.html` with its `sha256sum`.
-   Commit `public/chama.apk`: it is tracked in git, so Git-triggered
+5. Build the release APK with `scripts/build-apk.sh` (it writes
+   `public/chama.apk`) and put the printed sha256 (and, if the key changed,
+   the certificate SHA-256) in the "Verify the download" section of
+   `public/index.html`. Commit `public/chama.apk`: it is tracked in git, so Git-triggered
    deploys include it, and the build embeds it into the server binary via
    `//go:embed public`. Each new APK version grows the repository by about
    30 MB; consider publishing APKs as GitHub Releases later.

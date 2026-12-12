@@ -3,6 +3,7 @@ api/
 cmd/
 migrations/
 docs/
+scripts/
 .env*
 !.env.example
 *.keystore

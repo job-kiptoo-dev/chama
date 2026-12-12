@@ -4,3 +4,6 @@
 
 # Release artifacts
 *.keystore
+*.jks
+app/*.apk
+app/*.aab
